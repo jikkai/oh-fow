@@ -52,6 +52,7 @@ export class Trail {
   private previous?: Leg;
   private pending?: Leg;
   private tentative?: IFix;
+  private applied?: IFix;
   private nearbyStep?: Leg;
   private steadySteps = 0;
   private latest = 0;
@@ -79,6 +80,7 @@ export class Trail {
 
   interrupt(): void {
     this.last = undefined;
+    this.applied = undefined;
     this.previous = undefined;
     this.pending = undefined;
     this.tentative = undefined;
@@ -253,6 +255,13 @@ export class Trail {
     return this.accept(leg);
   }
 
+  fogStatus(point: IFix): string {
+    if (this.applied === point) return '参与消雾';
+    if (this.tentative === point || (this.pending?.to === point &&
+      this.pending.fits(this.mode === '常规' ? NORMAL : MAX_SPEED))) return '消雾待确认';
+    return '未参与消雾';
+  }
+
   append(blocks: Map<number, Uint8Array>, point: IFix, now: number): IDelta | undefined {
     const from = this.last;
     const path = this.observe(point, now);
@@ -265,6 +274,9 @@ export class Trail {
     for (let i = path.length > 1 ? 1 : 0; i < path.length; i++) {
       area += reveal(blocks, changed, project(path[i]), i ? project(path[i - 1]) : undefined).area;
     }
+    // A path across known cells still participates. An empty path only
+    // refreshes the stationary anchor and never calls reveal().
+    if (path.length) this.applied = point;
     return { changed, area };
   }
 }

@@ -2,6 +2,7 @@ import type { ISatelliteInput } from '../../core/Satellites';
 import { strict as assert } from 'node:assert';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import { locationSignal } from '../../core/Tracking';
 
 const subscriptions = new Set<(frame: ISatelliteInput) => void>();
 const platform = {
@@ -22,7 +23,7 @@ const { SkyMonitor } = await import(new URL('../SkyMonitor.ets', import.meta.url
 hooks.deregister();
 Reflect.deleteProperty(globalThis, key);
 
-test('satellite readings expire, unsubscribe on close, and ignore callbacks from an earlier panel', t => {
+test('satellite bars expire even with a fresh position and ignore callbacks after leaving the map', t => {
   const sky = new SkyMonitor();
   t.after(() => sky.watch(false));
   const now = Date.now();
@@ -35,7 +36,10 @@ test('satellite readings expire, unsubscribe on close, and ignore callbacks from
     satelliteAdditionalInfo: [4], carrierToNoiseDensitys: [38] };
   callback(frame);
   assert.equal(sky.current(now).mean, 38);
+  const fix = { latitude: 31, longitude: 121, time: now, accuracy: 4, source: '卫星' };
+  assert.equal(locationSignal(fix, now, 'preview', sky.current(now)).bars, 4);
   assert.equal(sky.current(now + 11000), undefined);
+  assert.equal(locationSignal(fix, now + 11000, 'preview', sky.current(now + 11000)).bars, 0);
   sky.watch(false);
   assert.equal(subscriptions.size, 0);
   sky.watch(true);

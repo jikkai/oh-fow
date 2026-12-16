@@ -142,7 +142,8 @@ test('the map gets live accuracy across recording transitions without duplicate 
   t.after(() => recorder.release());
   recorder.watchMap(true);
   fix(0, now);
-  assert.ok(locationSignal(recorder.lastPoint, now, 'preview').bars > 0);
+  assert.equal(locationSignal(recorder.lastPoint, now, 'preview').precision, '4 m');
+  assert.equal(recorder.fogStatus, '未参与消雾');
   assert.equal(store.area, 0);
 
   await recorder.start();
@@ -150,6 +151,7 @@ test('the map gets live accuracy across recording transitions without duplicate 
   assert.equal(location.listenerCount('locationChange'), 1);
   recorder.watchMap(false);
   fix(4, ++now);
+  assert.equal(recorder.fogStatus, '参与消雾');
   assert.ok(store.area > 0);
   const recorded = store.area;
   await recorder.stop();
@@ -158,7 +160,8 @@ test('the map gets live accuracy across recording transitions without duplicate 
   now += 20000;
   fix(31, now);
   assert.equal(recorder.lastPoint.time, now);
-  assert.ok(locationSignal(recorder.lastPoint, now, 'preview').bars > 0);
+  assert.equal(locationSignal(recorder.lastPoint, now, 'preview').precision, '4 m');
+  assert.equal(recorder.fogStatus, '未参与消雾');
   assert.equal(store.area, recorded);
   recorder.watchMap(false);
   assert.equal(location.listenerCount('locationChange'), 0);
@@ -504,6 +507,7 @@ test('satellite-only preference persists and excludes network and unspecified so
   report();
   assert.equal(store.area, 0);
   assert.equal(recorder.lastPoint.accuracy, 6);
+  assert.equal(recorder.fogStatus, '未参与消雾');
   assert.throws(() => recorder.setSatelliteOnly(false));
   tasks.emit('continuousTaskSuspend', { continuousTaskId: 33, suspendState: true });
   tasks.emit('continuousTaskActive', { id: 33 });
@@ -511,10 +515,73 @@ test('satellite-only preference persists and excludes network and unspecified so
   report(types.INDOOR);
   assert.equal(store.area, 0);
   report(types.RTK);
+  assert.equal(recorder.fogStatus, '参与消雾');
   report(types.GNSS);
+  assert.equal(recorder.fogStatus, '未参与消雾');
   assert.ok(store.area > 0);
   assert.equal(recorder.accepted, 2);
   assert.equal(recorder.samples, 7);
+});
+
+test('satellite-only mode reports the latest network fix without inheriting the previous GNSS fog decision', async t => {
+  let now = 100000;
+  t.mock.method(Date, 'now', () => now);
+  const { recorder, store } = setup();
+  t.after(() => recorder.release());
+  recorder.setSatelliteOnly(true);
+  await recorder.start();
+  const types = platform.geoLocationManager.LocationSourceType;
+  const point = { ...coordinate(WORLD / 2, WORLD / 2), accuracy: 5 };
+  location.emit('locationChange', { ...point, timeStamp: ++now, sourceType: types.GNSS });
+  assert.equal(recorder.fogStatus, '参与消雾');
+  const area = store.area;
+  location.emit('locationChange', { ...point, timeStamp: ++now, sourceType: types.NETWORK });
+  assert.equal(recorder.acceptedPoint.source, '卫星');
+  assert.equal(recorder.lastPoint.source, '网络');
+  assert.equal(recorder.fogStatus, '未参与消雾');
+  assert.equal(store.area, area);
+});
+
+test('the current fix reports confirmation, actual fog use and filtering independently of area gain', async t => {
+  let now = 100000;
+  t.mock.method(Date, 'now', () => now);
+  const { recorder, store } = setup();
+  t.after(() => recorder.release());
+  const types = platform.geoLocationManager.LocationSourceType;
+  const report = (offset: number, sourceType: number, accuracy = 4) => {
+    now += 1000;
+    location.emit('locationChange', { ...coordinate(WORLD / 2 + offset + 0.5, WORLD / 2 + 0.5),
+      accuracy, timeStamp: now, sourceType });
+  };
+  await recorder.start();
+  report(0, types.NETWORK);
+  assert.equal(recorder.fogStatus, '消雾待确认');
+  assert.equal(store.area, 0);
+  report(0, types.NETWORK);
+  assert.equal(recorder.fogStatus, '参与消雾');
+  assert.ok(store.area > 0);
+  report(0, types.GNSS);
+  assert.equal(recorder.fogStatus, '未参与消雾');
+  report(3, types.GNSS);
+  const area = store.area;
+  report(0, types.GNSS);
+  assert.equal(store.area, area);
+  assert.equal(recorder.fogStatus, '参与消雾');
+  report(5, types.INDOOR, 30);
+  assert.equal(recorder.lastPoint.source, '室内');
+  assert.equal(recorder.fogStatus, '未参与消雾');
+  tasks.emit('continuousTaskSuspend', { continuousTaskId: 33, suspendState: true });
+  assert.equal(recorder.fogStatus, '消雾已暂停');
+  tasks.emit('continuousTaskActive', { id: 33 });
+  assert.equal(recorder.fogStatus, '未参与消雾');
+  report(8, types.RTK);
+  assert.equal(recorder.fogStatus, '参与消雾');
+  report(20, types.GNSS);
+  assert.equal(recorder.fogStatus, '消雾待确认');
+  report(32, types.GNSS);
+  assert.equal(recorder.fogStatus, '参与消雾');
+  report(1000, types.GNSS);
+  assert.equal(recorder.fogStatus, '未参与消雾');
 });
 
 test('quality counts include confirmed fast points and exclude rejected fixes, previews and paused time', async t => {

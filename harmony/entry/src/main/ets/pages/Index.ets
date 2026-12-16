@@ -79,6 +79,8 @@ struct Index {
   @State cameraWarning: boolean = false;
   @State signal: string = '';
   @State signalQuality: string = '未定位';
+  @State signalSource: string = '';
+  @State fogStatus: string = '';
   @State trackMode: TrackMode = '自动';
   @State movement: Movement = '识别中';
   private skyMonitor = new SkyMonitor();
@@ -173,7 +175,7 @@ struct Index {
       // A stalled provider emits no callback to expire the last accuracy.
       if (this.foreground && (this.inLocation || (this.mapVisible && !this.editing))) {
         const recorder = this.recorder;
-        if (recorder && (this.inLocation || this.showSignal) && (recorder.enabled() !== this.locationOn ||
+        if (recorder && (recorder.enabled() !== this.locationOn ||
           recorder.precise() !== this.precise || recorder.allowed() !== this.allowed)) {
           this.sync();
           this.mapVisibility();
@@ -248,11 +250,11 @@ struct Index {
     if (this.showSignal) {
       this.showSummary = false;
       this.sync();
-    } else this.watchSky();
+    }
   }
 
   private watchSky(): void {
-    const active = this.foreground && (this.inLocation || (this.mapVisible && this.showSignal)) &&
+    const active = this.foreground && (this.inLocation || (this.mapVisible && this.mapReady && !this.editing)) &&
       this.locationOn && this.precise && (!this.recorder?.suspended || this.recorder.wifiPaused);
     this.skyMonitor.watch(active);
     if (!active) this.sky = undefined;
@@ -292,7 +294,7 @@ struct Index {
     const onMap = this.foreground && this.mapReady && this.mapVisible && !this.editing;
     const available = !!recorder && recorder.precise() && recorder.enabled();
     const active = onMap && available;
-    // The dock needs fresh accuracy even with no marker or open popup.
+    // The dock needs live fixes and satellite reports even with the marker hidden.
     try {
       recorder?.watchMap(active || (this.foreground && this.inLocation && available));
     } catch {
@@ -345,15 +347,18 @@ struct Index {
     const weak = recorder.waitingTooLong(now);
     const unavailable = !this.locationOn ? '定位已关闭' : !this.precise ? '精确位置未授权' :
       recorder.suspended && !recorder.wifiPaused ? '定位已暂停' : '';
+    const sky = this.skyMonitor.current(now);
     const signal = locationSignal(unavailable ? undefined : recorder.lastPoint, now,
-      !this.running || recorder.wifiPaused ? 'preview' : weak ? 'weak' : 'recording');
+      !this.running || recorder.wifiPaused ? 'preview' : 'recording', sky);
     this.bars = signal.bars;
     this.signalQuality = unavailable || signal.quality;
     this.signal = signal.precision;
+    this.signalSource = signal.source;
+    this.fogStatus = recorder.suspended ? '消雾已暂停' : signal.source ? recorder.fogStatus : '未参与消雾';
     this.trackMode = recorder.mode;
-    this.movement = weak || !this.signal || this.bars < 2 ? '识别中' : recorder.movement;
+    this.movement = weak || !this.signal || (recorder.lastPoint?.accuracy ?? 0) > 35 ? '识别中' : recorder.movement;
     if (this.inLocation || this.showSignal) {
-      this.sky = this.skyMonitor.current(now);
+      this.sky = sky;
       this.skyStatus = unavailable || this.skyMonitor.status;
     }
     if (this.inLocation) {
@@ -391,7 +396,7 @@ struct Index {
     this.wifiPaused = recorder.wifiPaused;
     this.backgroundActive = recorder.background && !recorder.suspended;
     if (changedWifi && this.wifiPaused) this.mapVisibility();
-    if (changedWifi || this.inLocation || this.showSignal) this.watchSky();
+    this.watchSky();
     if (changedWifi && this.running && !this.pending) {
       if (this.wifiPaused) this.toast('已连接指定 Wi-Fi，记录已暂停');
       else if (!recorder.suspended) this.toast('已恢复记录');
@@ -1000,7 +1005,8 @@ struct Index {
     const background = this.wifiPaused ? 'Wi-Fi 已暂停记录' : this.running ? (this.backgroundActive ? '后台记录已开启' : '后台记录未开启') :
       this.allowed ? '后台定位已授权' : '后台定位未授权';
     const state = this.trackMode === '自动' && this.signal ? '，' + this.movement : '';
-    return this.signalQuality + (this.signal ? '，误差 ' + this.signal : '') + '，' + background +
+    return (this.signalSource ? '定位来源 ' + this.signalSource + '，' : '') + this.signalQuality +
+      (this.signal ? '，误差 ' + this.signal : '') + '，' + this.fogStatus + '，' + background +
       '，' + this.trackMode + '记录模式' + state;
   }
 
@@ -1031,7 +1037,7 @@ struct Index {
         Row({ space: 8 }) {
           Text(this.signal ? '±' + this.signal : this.locationOn && !this.precise ? '未授权' : this.signalQuality)
             .layoutWeight(1).maxLines(1).minFontSize(10).maxFontSize(this.signal ? 16 : 13)
-            .fontWeight(FontWeight.Bold).fontColor(this.bars === 1 ? $r('app.color.warning') : $r('app.color.ink'))
+            .fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
           if (this.trackMode === '自动' && this.signal) {
             Text(this.movement).fontSize(13).fontWeight(FontWeight.Medium)
               .fontColor(this.movement === '高速' ? $r('app.color.blue') : $r('app.color.muted'))
@@ -1044,6 +1050,16 @@ struct Index {
           }
           SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(11).fontColor([$r('app.color.muted')])
         }.width('100%').height(38).padding({ left: 7, right: 4 })
+        Row({ space: 6 }) {
+          Text(this.signalSource && this.signalSource !== '未知' ? this.signalSource + '定位' : '来源未知')
+            .fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
+          if (this.signalSource && !this.bars) {
+            Text('强度未知').fontSize(12).fontColor($r('app.color.muted'))
+          }
+          Blank()
+          Text(this.fogStatus).fontSize(13).fontWeight(FontWeight.Medium)
+            .fontColor(this.fogStatus === '参与消雾' ? $r('app.color.blue') : $r('app.color.muted'))
+        }.width('100%').height(28).padding({ left: 7, right: 7 })
         Row({ space: 6 }) {
           Text('卫星').fontSize(13).fontColor($r('app.color.muted'))
           if (this.sky) {
@@ -1121,13 +1137,13 @@ struct Index {
             }.height(46)
             .bindPopup(this.showSignal, {
               builder: this.signalSummary(), placement: Placement.TopRight, enableArrow: true, autoCancel: true, mask: false,
-              targetSpace: 18, offset: { x: 14, y: 0 }, width: 224, radius: 18, popupColor: $r('app.color.surface'),
+              targetSpace: 18, offset: { x: 14, y: 0 }, width: 240, radius: 18, popupColor: $r('app.color.surface'),
               onStateChange: (event: PopupStateChangeParam) => { if (!event.isVisible) this.showSignal = false; }
             })
           }.layoutWeight(1).height(46).justifyContent(FlexAlign.End).padding({ right: 6 })
           .accessibilityGroup(true).accessibilityText(this.signalDescription() + (this.running ?
             '，本次新增 ' + this.session.gained.toFixed(1) + ' 平方米，记录时长 ' + duration(this.elapsed) : ''))
-          .accessibilityDescription('查看定位精度、后台权限和切换记录模式')
+          .accessibilityDescription('查看定位来源、消雾情况和后台权限，切换记录模式')
           .onClick(() => { this.showSignal = !this.showSignal; })
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph(this.following ? $r('sys.symbol.location_north_up_right_fill') : $r('sys.symbol.location_north_up_right'))

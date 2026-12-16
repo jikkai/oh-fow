@@ -1,4 +1,5 @@
 import type { IFix } from './Fog';
+import type { ISky } from './Satellites';
 import { LIMIT } from './Fog';
 
 export function followZoom(zoom: number): number {
@@ -15,30 +16,31 @@ export function displayable(fix: IFix, now: number): boolean {
   return recent(fix, now, 10000);
 }
 
-// These bars describe location accuracy, not radio reception. A weak or
-// rejected fix must never look as reliable as a recording-quality one.
-export function signalBars(accuracy: number, weak: boolean): number {
-  if (!Number.isFinite(accuracy) || accuracy <= 0) return 0;
-  if (weak || accuracy > 35) return 1;
-  if (accuracy > 20) return 2;
-  return accuracy > 10 ? 3 : 4;
-}
-
 export interface ILocationSignal {
+  source: string;
   bars: number;
   quality: string;
   precision: string;
 }
 
 export function locationSignal(point: IFix | undefined, now: number,
-  mode: 'preview' | 'recording' | 'weak'): ILocationSignal {
-  // Stationary devices can report at 20 s intervals. Allow for that in
-  // the foreground indicator without relaxing marker or recording checks.
-  const weak = mode === 'weak';
+  mode: 'preview' | 'recording', sky?: ISky): ILocationSignal {
+  // Preview fixes can arrive 20 s apart on stationary devices.
   if (!point || !recent(point, now, mode === 'preview' ? 30000 : 10000)) {
-    return { bars: 0, quality: weak ? '信号弱' : '等待定位', precision: '' };
+    return { source: '', bars: 0, quality: '等待定位', precision: '' };
   }
-  const bars = signalBars(point.accuracy, weak);
+  const source = point.source || '未知';
+  const precision = Math.ceil(point.accuracy) + ' m';
+  // Only GNSS and RTK have a measured signal for the positioning source.
+  // The active Wi-Fi or cellular connection may be unrelated to the fix.
+  const mean = sky?.mean;
+  if ((source !== '卫星' && source !== 'RTK') || !sky?.used || mean === undefined ||
+    !Number.isFinite(mean) || mean <= 0) {
+    return { source, bars: 0, quality: '强度未知', precision };
+  }
+  // Use the same rounded C/N₀ as the popover, in dB-Hz.
+  const strength = Math.round(mean);
+  const bars = strength >= 35 ? 4 : strength >= 30 ? 3 : strength >= 25 ? 2 : 1;
   const quality = bars === 4 ? '信号强' : bars === 3 ? '信号良好' : bars === 2 ? '信号一般' : '信号弱';
-  return { bars, quality, precision: Math.ceil(point.accuracy) + ' m' };
+  return { source, bars, quality, precision };
 }
