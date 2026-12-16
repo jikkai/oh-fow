@@ -8,12 +8,33 @@ import type { Storage } from './Storage';
 import { display } from '@kit.ArkUI';
 import { sensor } from '@kit.SensorServiceKit';
 import { map, mapCommon } from '@kit.MapKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { bearing } from '../core/Bearing';
 import { changeView } from '../core/Comparison';
 import { coordinate, origin, project, WORLD } from '../core/Fog';
 import { followZoom } from '../core/Tracking';
 import { MistLayer } from './MistLayer';
 import { mapToWgs84, RouteLayer } from './RouteLayer';
+
+const CAMERA_RETRIES = [1000, 3000, 10000];
+
+// Rotation and tilt are disabled. Copy only the coordinates and zoom, never
+// serialize the SDK object or retain a mutable reference across idle events.
+function cameraView(camera: mapCommon.CameraPosition): mapCommon.CameraPosition {
+  const latitude = camera?.target?.latitude;
+  const longitude = camera?.target?.longitude;
+  const zoom = camera?.zoom;
+  if (!Number.isFinite(latitude) || Math.abs(latitude) > 90 || !Number.isFinite(longitude) ||
+    Math.abs(longitude) > 180 || !Number.isFinite(zoom) || zoom < 2 || zoom > 20) {
+    throw new Error('Invalid camera position');
+  }
+  return { target: { latitude, longitude }, zoom };
+}
+
+function logCameraFailure(stage: string, error: BusinessError): void {
+  // Native error messages can contain coordinates or SQL parameters.
+  hilog.warn(0, 'Fow', 'Map camera %{public}s failed, code=%{public}s', stage, String(error?.code ?? 'unknown'));
+}
 
 export class MapScene {
   private comparison?: IComparison;
@@ -51,6 +72,12 @@ export class MapScene {
   private serial = 0;
   private timeout = -1;
   private flash = -1;
+  private savedCamera = '';
+  private pendingCamera = '';
+  private cameraTimer = -1;
+  private cameraFailures = 0;
+  private cameraNotice = -1;
+  onCameraWarning: (visible: boolean) => void = () => {};
 
   constructor(context: common.UIAbilityContext, store: Storage, bottom: number, dark: boolean, update: (status: string) => void,
     toggle: () => void, onFollow: (active: boolean) => void, loaded: () => void, comparison?: IComparison) {
@@ -61,13 +88,11 @@ export class MapScene {
     this.comparison = comparison;
     this.context = context;
     this.update = update;
-    const camera = store.value('camera');
     const view = comparison ? changeView(comparison, '全部') : undefined;
     this.options = {
       mapType: store.value('satellite') === '1' ? mapCommon.MapType.SATELLITE : mapCommon.MapType.STANDARD,
       dayNightMode: dark ? mapCommon.DayNightMode.NIGHT : mapCommon.DayNightMode.DAY,
-      position: view ? { target: view.target, zoom: view.zoom } : camera ? JSON.parse(camera) as mapCommon.CameraPosition :
-        { target: { latitude: 30, longitude: 110 }, zoom: 4 },
+      position: view ? { target: view.target, zoom: view.zoom } : this.initialCamera(),
       scrollGesturesEnabled: true, zoomGesturesEnabled: true,
       zoomControlsEnabled: false, tiltGesturesEnabled: false, rotateGesturesEnabled: false,
       myLocationControlsEnabled: false, scaleControlsEnabled: !comparison, compassControlsEnabled: false,
@@ -79,6 +104,81 @@ export class MapScene {
   private reportLoadIssue(message: string): void {
     const configured = this.context.currentHapModuleInfo.metadata?.some(item => item.name === 'client_id' && !!item.value);
     this.update(configured ? message : '此版本未配置华为地图服务。本机记录仍可使用。');
+  }
+
+  private initialCamera(): mapCommon.CameraPosition {
+    try {
+      const value = this.store.value('camera');
+      if (value) {
+        const camera = cameraView(JSON.parse(value) as mapCommon.CameraPosition);
+        this.savedCamera = JSON.stringify(camera);
+        return camera;
+      }
+    } catch (error) {
+      logCameraFailure('restore', error as BusinessError);
+    }
+    return { target: { latitude: 30, longitude: 110 }, zoom: 4 };
+  }
+
+  private queueCamera(): void {
+    if (!this.controller || this.closed || this.comparison) return;
+    let value: string;
+    try {
+      value = JSON.stringify(cameraView(this.controller.getCameraPosition()));
+    } catch (error) {
+      logCameraFailure('capture', error as BusinessError);
+      return;
+    }
+    if (value === this.savedCamera) {
+      this.cameraSaved();
+      return;
+    }
+    if (this.cameraTimer !== -1 && this.pendingCamera === value) return;
+    this.pendingCamera = value;
+    // An outstanding retry always writes the newest view. Do not restart
+    // the backoff on each GPS update or wait forever while following.
+    if (this.cameraTimer !== -1 && (this.cameraFailures > 0 || this.follow)) return;
+    clearTimeout(this.cameraTimer);
+    this.cameraTimer = setTimeout(() => this.flushCamera(), this.follow ? 5000 : 600);
+  }
+
+  private cameraSaved(): void {
+    clearTimeout(this.cameraTimer);
+    this.cameraTimer = -1;
+    this.pendingCamera = '';
+    this.cameraFailures = 0;
+    if (this.cameraNotice !== -1) {
+      clearTimeout(this.cameraNotice);
+      this.cameraNotice = -1;
+      if (!this.closed) this.onCameraWarning(false);
+    }
+  }
+
+  flushCamera(): void {
+    clearTimeout(this.cameraTimer);
+    this.cameraTimer = -1;
+    if (!this.pendingCamera) return;
+    try {
+      this.store.save('camera', this.pendingCamera);
+    } catch (error) {
+      logCameraFailure('save', error as BusinessError);
+      if (this.closed) {
+        this.pendingCamera = '';
+        return;
+      }
+      const delay = CAMERA_RETRIES[this.cameraFailures++];
+      if (delay !== undefined) this.cameraTimer = setTimeout(() => this.flushCamera(), delay);
+      if (this.cameraFailures === CAMERA_RETRIES.length) {
+        this.onCameraWarning(true);
+        this.cameraNotice = setTimeout(() => {
+          this.cameraNotice = -1;
+          this.onCameraWarning(false);
+        }, 3500);
+      }
+      return;
+    }
+    this.savedCamera = this.pendingCamera;
+    this.cameraSaved();
   }
 
   insets(bottom: number): void {
@@ -126,13 +226,7 @@ export class MapScene {
     events.on('cameraIdle', () => {
       this.fog?.move();
       this.moving = false;
-      if (this.comparison || this.closed) return;
-      const camera = controller.getCameraPosition();
-      try {
-        this.store.save('camera', JSON.stringify(camera));
-      } catch {
-        this.update('无法保存地图视野，请检查可用空间。');
-      }
+      if (this.controller === controller) this.queueCamera();
     });
     this.resetFog();
     this.loaded();
@@ -577,7 +671,10 @@ export class MapScene {
   }
 
   destroy(): void {
+    if (this.closed) return;
     this.closed = true;
+    this.flushCamera();
+    clearTimeout(this.cameraNotice);
     this.framing++;
     this.endRoute();
     this.clearAnchor();

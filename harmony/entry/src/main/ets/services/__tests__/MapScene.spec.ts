@@ -1,13 +1,15 @@
+import type { TestContext } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
 import { comparison } from '../../core/Comparison';
 import { flatten, keyAt, WORLD } from '../../core/Fog';
+import { database, Storage } from './sqlite';
 
 const mapCommon = { DayNightMode: { DAY: 0, NIGHT: 1 }, MapType: { STANDARD: 1, SATELLITE: 2 } };
 const platform = {
-  mapCommon, map: {}, navi: {}, display: {}, sensor: {}, taskpool: {}, hilog: {},
+  mapCommon, map: {}, navi: {}, display: {}, sensor: {}, taskpool: {}, hilog: { warn(..._args: unknown[]) {} },
   util: { Base64Helper: class {} }, renderTile() { throw new Error('Projection not ready'); }
 };
 const key = Symbol.for('fow.map.tests');
@@ -43,13 +45,151 @@ test('map startup distinguishes an unconfigured build from a service failure', t
   assert.match(messages[1], /网络或地图服务授权/);
 });
 
+async function home(t: TestContext, initial = '') {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = database();
+  const storage = await Storage.open({ store });
+  if (initial) storage.save('camera', initial);
+  const events = new Map<string, () => void>();
+  const warnings: boolean[] = [];
+  const status: string[] = [];
+  const noop = () => {};
+  const scene = new MapScene({}, storage, 80, false, (message: string) => status.push(message), noop, noop, noop);
+  scene.onCameraWarning = (visible: boolean) => warnings.push(visible);
+  t.after(() => {
+    scene.destroy();
+    store.db.close();
+  });
+  const position = { target: { latitude: 31.5, longitude: 121.5 }, zoom: 10 };
+  const controller = {
+    setLogoPadding: noop, setBuildingEnabled: noop, getEventManager: () => ({
+      on: (name: string, action: () => void) => events.set(name, action)
+    }), getDayNightMode: () => mapCommon.DayNightMode.DAY, isTrafficEnabled: () => false,
+    setCustomMapStyle: async () => {}, getCameraPosition: () => position
+  };
+  scene.ready(null, controller);
+  events.get('mapLoad')!();
+  const save = t.mock.method(storage, 'save');
+  const block = () => store.db.exec(`CREATE TRIGGER refuse_camera BEFORE INSERT ON meta WHEN NEW.name='camera'
+    BEGIN SELECT RAISE(ABORT,'unavailable'); END;`);
+  const unblock = () => store.db.exec('DROP TRIGGER refuse_camera');
+  return { scene, position, controller, warnings, status, save, block, unblock,
+    idle: () => events.get('cameraIdle')!(), read: () => JSON.parse(storage.value('camera') || 'null') };
+}
+
+test('consecutive pans save only the last settled view and returning to it cancels a pending save', async t => {
+  const { idle, read, position, save } = await home(t);
+  idle();
+  t.mock.timers.tick(300);
+  position.zoom = 12.25;
+  idle();
+  position.target.latitude += 1;
+  t.mock.timers.tick(400);
+  assert.equal(read(), null);
+  t.mock.timers.tick(500);
+  position.target.latitude -= 1;
+  assert.deepEqual(read(), position);
+  position.zoom++;
+  idle();
+  position.zoom--;
+  idle();
+  t.mock.timers.tick(2000);
+  assert.equal(save.mock.callCount(), 1);
+});
+
+test('continuous follow checkpoints periodically and flushes the latest view on background and close', async t => {
+  const { scene, position, idle, read, save } = await home(t);
+  scene.track(true);
+  for (let i = 0; i < 6; i++) {
+    position.target.longitude += 0.01;
+    idle();
+    t.mock.timers.tick(1000);
+  }
+  assert.equal(save.mock.callCount(), 1);
+  assert.ok(read().target.longitude > 121.5);
+  scene.flushCamera();
+  assert.deepEqual(read(), position);
+  position.zoom++;
+  idle();
+  scene.destroy();
+  assert.deepEqual(read(), position);
+  position.zoom++;
+  idle();
+  t.mock.timers.tick(20000);
+  assert.equal(save.mock.callCount(), 3);
+});
+
+test('temporary SQLite failure retries the latest view silently and logs the code without coordinates', async t => {
+  const log = t.mock.method(platform.hilog, 'warn');
+  const { position, idle, read, block, unblock, warnings } = await home(t);
+  block();
+  idle();
+  t.mock.timers.tick(800);
+  assert.equal(read(), null);
+  const diagnostic = JSON.stringify(log.mock.calls[0].arguments);
+  assert.match(diagnostic, /ERR_SQLITE_ERROR/);
+  assert.doesNotMatch(diagnostic, /121\.5|31\.5/);
+  position.zoom++;
+  idle();
+  unblock();
+  t.mock.timers.tick(2000);
+  assert.deepEqual(read(), position);
+  assert.deepEqual(warnings, []);
+});
+
+test('persistent failure gives one temporary warning, bounds retries and can recover without changing map status', async t => {
+  const { scene, idle, read, position, save, block, unblock, warnings, status } = await home(t);
+  block();
+  idle();
+  for (let i = 0; i < 30; i++) t.mock.timers.tick(1000);
+  const attempts = save.mock.callCount();
+  assert.ok(attempts > 1 && attempts < 10);
+  t.mock.timers.tick(60000);
+  assert.equal(save.mock.callCount(), attempts);
+  assert.deepEqual(warnings, [true, false]);
+  assert.ok(status.every(message => !message));
+  unblock();
+  scene.flushCamera();
+  assert.deepEqual(read(), position);
+});
+
+test('a successful flush dismisses a visible warning immediately and cancels further retries', async t => {
+  const { scene, idle, block, unblock, warnings, save } = await home(t);
+  block();
+  idle();
+  for (let i = 0; i < 15 && !warnings.length; i++) t.mock.timers.tick(1000);
+  assert.deepEqual(warnings, [true]);
+  unblock();
+  scene.flushCamera();
+  assert.deepEqual(warnings, [true, false]);
+  const attempts = save.mock.callCount();
+  t.mock.timers.tick(30000);
+  assert.equal(save.mock.callCount(), attempts);
+});
+
+test('invalid stored or native camera values cannot prevent startup or replace the last valid view', async t => {
+  const { scene, idle, read, controller, position, warnings } = await home(t, '{invalid');
+  assert.ok(Number.isFinite(scene.options.position.zoom));
+  idle();
+  scene.flushCamera();
+  const saved = read();
+  position.target.latitude = NaN;
+  idle();
+  controller.getCameraPosition = () => { throw new Error('map detached'); };
+  idle();
+  t.mock.timers.tick(10000);
+  assert.deepEqual(read(), saved);
+  assert.deepEqual(warnings, []);
+});
+
 test('a comparison has an independent camera and phase changes leave the viewed area in place', t => {
   const start = new Map<number, Uint8Array>();
   const end = new Map([[keyAt(WORLD / 2, WORLD / 2), new Uint8Array(512).fill(1)]]);
   const data = comparison(start, { changed: flatten(end), missing: new ArrayBuffer(0), added: 90, removed: 0 }, false);
+  const writes: string[] = [];
   const store = {
     blocks: start, value: (key: string) => key === 'camera' ? '{"target":{"latitude":48,"longitude":31},"zoom":10}' : '',
-    save: () => assert.fail('the comparison must never save the main camera')
+    save: (name: string) => writes.push(name)
   };
   const noop = () => {};
   const scene = new MapScene({}, store, 80, false, noop, noop, noop, noop, data);
@@ -66,6 +206,8 @@ test('a comparison has an independent camera and phase changes leave the viewed 
   events.get('cameraIdle')!();
   for (const phase of ['之前', '差异', '之后']) scene.showChanges(data, phase, '全部');
   assert.equal(start.size, 0);
+  scene.destroy();
+  assert.deepEqual(writes, []);
 });
 
 test('appearance switches recolor the standard map without losing layers or changing satellite imagery', t => {

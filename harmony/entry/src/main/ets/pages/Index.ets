@@ -76,6 +76,7 @@ struct Index {
   @State database: string = '';
   @State failure: string = '';
   @State status: string = '';
+  @State cameraWarning: boolean = false;
   @State signal: string = '';
   @State signalQuality: string = '未定位';
   @State trackMode: TrackMode = '自动';
@@ -161,6 +162,7 @@ struct Index {
         this.mapReady = true;
         this.mapVisibility();
       });
+    this.scene.onCameraWarning = (visible: boolean) => { this.cameraWarning = visible; };
     this.satellite = this.scene.satellite;
     this.recorder = this.newRecorder(store);
     this.ready = true;
@@ -313,7 +315,10 @@ struct Index {
   }
 
   private foregroundChanged(): void {
-    if (!this.foreground) this.screen.update(this.keepScreenOn, false);
+    if (!this.foreground) {
+      this.scene?.flushCamera();
+      this.screen.update(this.keepScreenOn, false);
+    }
     this.mapVisibility();
     if (!this.recorder || !this.store) return;
     if (this.foreground) {
@@ -1529,8 +1534,8 @@ struct Index {
       LoadingProgress().width(40).height(40).color($r('app.color.blue'))
     } else if (this.vault.busy) {
       ProgressNotice({ label: this.vault.busy })
-    } else if (this.mapVisible && !this.editing && !this.showPanel && (this.warning || this.status)) {
-      Text(this.warning || this.status).fontSize(14).lineHeight(21).fontColor($r('app.color.warning'))
+    } else if (this.mapVisible && !this.editing && !this.showPanel && (this.warning || this.status || this.cameraWarning)) {
+      Text(this.warning || this.status || '暂时无法保存地图视野').fontSize(14).lineHeight(21).fontColor($r('app.color.warning'))
         .padding(12).backgroundColor($r('app.color.amber')).borderRadius(16)
         .position({ top: this.getUIContext().px2vp(this.top) + 8, left: this.getUIContext().px2vp(this.safeLeft) + 14,
           right: this.getUIContext().px2vp(this.safeRight) + 14 })
