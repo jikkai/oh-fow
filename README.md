@@ -1,0 +1,29 @@
+# OH FOW
+
+OH FOW is an open-source, Fog of World-like personal exploration map app. Once you start recording, the areas you travel through are gradually revealed on the map. Revisiting the same location does not double-count your explored area. You can also import GPX tracks or manually draw and erase explored paths.
+
+A [HarmonyOS client for phones and tablets](harmony/README.md) is currently available. Open `harmony/` in DevEco Studio.
+
+## Data and Migration
+
+- Multiple databases independently store explored regions, level progress, and local snapshots. You can also inspect added and removed areas between two WebDAV snapshots directly on the map.
+- To migrate from another installation, export FWSS or VRSS archives per database from the original app, select the target database in OH FOW under **Settings → Archive & Backup**, import the archive, and verify the preview. By default, imports merge only newly explored areas. Keep your original files until you have confirmed your data is complete.
+- Exploration data is stored locally by default. The app does not automatically read databases, accounts, or backup configurations from other installations. Online basemaps and route planning use Huawei Map Kit; WebDAV is used only when configured by you.
+
+## Development
+
+On macOS or Linux, you can run the host tests directly with Node.js 24, a C++17 compiler, and zlib development headers:
+
+```sh
+cd harmony
+npm ci
+npm test
+```
+
+Building a HAP requires HarmonyOS SDK 26. The public source builds an unsigned package out of the box. Installing on a physical device requires your own signing configuration, and online basemaps and route planning require enabling Map Kit for your own app. See [Build, Map Kit, and Signing](harmony/README.md#development) for details.
+
+Before submitting issues or code, remove any real coordinates, tracks, snapshots, server URLs, and signing materials. Use synthetic data when reproducing archive issues.
+
+## License
+
+This project is licensed under the [Apache License 2.0](LICENSE).

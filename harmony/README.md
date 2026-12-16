@@ -1,0 +1,184 @@
+# OH FOW · HarmonyOS
+
+Built with ArkTS, ArkUI, and C++ for HarmonyOS 26 phones and tablets. No account is required to browse the map, and the app does not request location permission automatically. When location access is granted, accuracy is visible while viewing the map in the foreground, and exploration cells are written only after recording starts.
+
+[Development & Build](#development) · [Import & Export](#import-and-export) · [WebDAV Backup](#backup)
+
+## Usage
+
+- **Appearance**: Under **Settings → Appearance**, choose **Follow System** (default), **Light**, or **Dark**. The selection is stored locally and shared across all databases. Standard maps switch day and night palettes alongside the UI, while satellite imagery and the chosen fog style stay unchanged. Appearance preview swatches render synthetic streets without reading your current location.
+- **Map gestures**: Pan across the map, pinch to zoom, or double-tap to zoom in. Tap the map or swipe up/down on the bottom dock to collapse or expand the toolbar.
+- **Location following**: Tap the location arrow on the right to follow your position with the map oriented north-up at the current zoom level (if below zoom 10, it automatically zooms in to level 17). Panning or zooming manually stops map following while the blue dot continues updating. Tap the filled arrow again to hide the blue dot; signal bars still update with location accuracy. When not recording, the signal bars retain the latest valid accuracy for up to 30 seconds. Leaving the map or moving to the background stops preview positioning.
+- **Heading indicator**: The cone and arrow on the blue dot indicate device heading. When the orientation sensor is unavailable, course over ground reported by location services is used while moving. Without reliable heading data, only the position dot is shown. Orientation sensor subscriptions stop when leaving the map.
+- **Signal and background status**: The four bars on the right side of the dock reflect location accuracy radius: 4 bars within 10 m, 3 within 20 m, 2 within 35 m, 1 over 35 m or during weak recording signal, and empty when unpositioned. Tap the signal icon to check positioning error. The indicator next to **Background** shows background location permission status while idle, or whether the background task is running while recording. Tap the accuracy bar at the top of the popover to open **Location & Background Recording** and inspect system location status and permissions.
+- **Recording control**: Press and hold the red button in the center of the dock for about 650 ms until the outer ring fills to start or stop recording; releasing early cancels. While recording, a white stop square appears inside the button, and tapping it shows a prompt. You can also check permissions and tap to confirm in **Location & Background Recording**. With background location enabled, recording continues while the screen is locked. With foreground-only permission, moving to the background interrupts the session, and you can continue or end it upon returning.
+- **Level ring and dock metric**: The ring on the dock displays your current level and level progress beside the active database name and exploration metric. Tap the bottom-left area to open the summary popover and switch the persistent dock metric between **Explored Area** and **Coverage** (saved locally). Total explored area is displayed in km² to 6 decimal places; during recording, newly gained area is shown in 0.1 m² units above the elapsed timer on the right.
+- **Level progress ring modes**: **Settings → Level Progress Ring** controls both the main dock and the Exploration page, shared across all databases. **Level Only** disables the yellow ring and dots to show only the blue whole-level progress arc. **Level Detail** (default) shows whole-level progress on the blue outer ring while the yellow inner ring completes one full turn per 1 percentage point gained. **Session Dots** shows whole-level progress on the blue inner ring while the outer ring lights one yellow dot per 500 m² gained, ten dots per set. Switching styles never resets progress. In Session Dots mode, dots remain visible after a session ends to show the previous session's result and reset when a new session starts.
+- **Live session highlights**: While recording, cells newly revealed in the current session are highlighted in translucent gold; revisiting previously explored areas does not highlight them again. Pausing or resuming an interrupted session preserves these highlights. Highlights are cleared when recording ends while the explored area is kept. Session highlights are stored locally only and are never written to snapshots or WebDAV backups.
+- **Exploration details and dot map**: Tap **Exploration Details** in the summary popover or the bar chart tab on the dock to view the dot map, level progress, and latest recording session. Tap the map or **Zoom to Footprint** to toggle between the world view and your explored footprint bounds. Each bitmap block with exploration records is grouped into a dot by its center, with bright dots marking nearby footprints. Total area is still computed cell by cell, and repeated exploration is counted only once. Reaching level *n* requires exploring 4,000 × *n*² m².
+- **Fog styles and path width**: In **Map & Fog**, tap the thumbnails to switch fog color and opacity. Adjusting **Path Width** updates all four preview cards and the live map in sync without altering explored area.
+- **Basemaps and map layers**: In the lower-left of **Map & Fog**, select **Standard Map** or **Satellite Map**. On Standard Map, you can independently toggle **Real-Time Traffic**, **Transit & Rail**, and **Road Names**. Real-Time Traffic is off by default and highlights road congestion by color. Switching to [Satellite Map](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/map-common/) temporarily suspends these three layers and restores your previous selections when switching back to Standard Map. Basemap and layer preferences are shared across all databases.
+
+## Satellites and Recording Quality
+
+Tap the dock's signal bars to view the number of satellites used in the fix, total satellites visible, and mean carrier-to-noise density (C/N₀) of used satellites. Only valid readings are included in the average. When the device does not report per-satellite participation flags, only the total count is displayed.
+
+Tap the upper section of the popover to open **Location & Background Recording** and inspect accuracy, speed, altitude, course, and coordinates (longitude / latitude). When the system provides a source type, the accuracy label shows **Satellite**, **Network**, **Indoor**, or **RTK**. Accuracy comes from the system location report, so network positioning can still supply an error estimate even when no satellites participate.
+
+The skyplot displays satellites by azimuth and elevation. The dot grid on the right groups satellites by constellation, with each dot representing one satellite (yellow for used in fix, blue for unused). Tap **Satellite Details** to inspect satellite IDs and individual C/N₀ values. Satellite status is subscribed only while the popover or details view is visible in the foreground, and stale data is hidden after 10 seconds without updates. Fog clearing still depends on location accuracy and track continuity.
+
+Location diagnostics display the last valid fix time, acceptance rate, filtered vs. total samples, latest filter reason, break count, and total gap duration. Acceptance rate is the share of fixes during recording that pass validation, including valid stationary fixes. After resuming recording, the time since the last fix still counts from the latest valid point, while recording duration excludes paused time. Pausing, resuming, or waiting to confirm a high-speed fix does not increment the break count on its own.
+
+Gap duration is measured between the valid fix before a break and the valid fix when tracking resumes. While recording, you can tap **Break** or **Resume** on the most recent 20 intervals to focus the map on those coordinates. Break coordinates are kept only in memory and are cleared when the session ends or the process exits. The active database stores only the diagnostic summary, never point-by-point locations or satellite history.
+
+When starting or resuming recording, cached fixes predating the current subscription are ignored. When stationary fixes drift within the error radius, the app updates only the timestamp and keeps the fog-clearing anchor fixed. Once sustained movement in a consistent direction is confirmed, it backfills cells along the path from the original anchor. When starting off at a slow walk, the map may take a few seconds to update.
+
+Multiple positioning sources are allowed by default. Network and indoor fixes must have an accuracy within 20 m; on the first write or after moving beyond the previous anchor's error circle, two consistent fixes must arrive within 30 seconds. To clear fog using satellites only, enable **Settings → Satellite-Only Unfogging** while not recording. Only fixes marked by the system as Satellite (GNSS) or RTK are written, while other sources remain usable for preview.
+
+**Settings → Keep Screen On While Recording** is off by default and shared across all databases. When enabled, the screen stays awake while recording in the foreground. Moving to the background, pausing, or ending the session restores system auto-sleep, and returning to the foreground while recording is active keeps the screen on again.
+
+## Wi-Fi Auto-Pause
+
+Open **Settings → Wi-Fi Auto-Pause** to add the currently connected network or enter a network name manually. Auto-pause turns on automatically when the first network is added and can be toggled off or removed anytime. This local list is shared across all databases and performs exact, case-sensitive SSID matching—all access points sharing that name match. No password is required.
+
+- Connecting to a listed network while recording saves progress and pauses the timer and fog clearing; the record button switches to a pause icon. Networks already connected when starting a recording are checked immediately as well. Live location remains viewable in the foreground while paused.
+- After leaving listed networks, the app waits 5 seconds and reconfirms that no listed network is connected before resuming the existing session from the new position. If network state cannot be read, recording stays paused. Turning off the rule also ends a Wi-Fi pause.
+- Press and hold the record button to permanently end the session. Leaving a network never restarts a session that was ended manually. The existing background task is preserved while paused; if the system freezes or terminates it, resumption remains subject to system scheduling and background location permissions.
+
+## Recording Modes
+
+Tap the dock's signal icon and switch modes at the bottom of the popover. Switching during a session preserves the elapsed timer and gained area. The selection is stored locally and shared across all databases. All three modes request location updates at 1-second intervals; actual delivery depends on the system.
+
+- **Auto** (default) shows the detected movement state beside accuracy. High-speed travel is confirmed only after two consecutive segments agree in speed and direction, at which point the first segment is backfilled. Movement returns to normal when speed drops below 160 km/h to reduce rapid switching near the threshold.
+- **Standard** is suited for walking, cycling, and driving, filtering jumps over 200 km/h.
+- **High Speed** is suited for high-speed rail and flights, capped at 1,300 km/h. An initial displacement can be recorded immediately if it agrees with system-reported speed and course; otherwise it waits for subsequent fixes to confirm. Auto mode enforces the same speed cap.
+
+During brief weak-signal intervals or dropped reports, long-distance segments are backfilled only when speed and direction corroborate each other. After more than 15 seconds without a valid position or after a background task suspension, tracking resumes as a new segment. Stopping recording or switching modes discards unconfirmed jump candidates.
+
+## Background Recording
+
+Once background location is granted, starting a recording requests a HarmonyOS continuous location task. Tapping the system notification returns to the map, and ending the session removes the notification along with the task. The app follows the [background task development guidelines](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/bgtask-design-formula/) and uses system notification copy without sending extra notifications. Foreground-only recording does not request a continuous task.
+
+The system may freeze background location when the device stays [stationary for an extended period](https://developer.huawei.com/consumer/cn/doc/harmonyOS-faqs/faqs-background-tasks-13/). Upon receiving a [continuous task pause event](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/js-apis-resourceschedule-backgroundtaskmanager/), the app saves progress and pauses the timer. Once reactivated, recording resumes from the next valid fix, ignores buffered fixes from the pause, and never bridges across the break. Returning to the foreground verifies the active system task; if the user or system has stopped it, the app preserves the session and lets you choose to continue or stop.
+
+## Multiple Databases
+
+Tap **Database** in the bottom-left summary popover, or **Switch Database** at the top of **Settings → Archive & Backup**. Both open the same database selector. Switching from Archive & Backup returns to that page and refreshes explored area, local snapshots, and backup status. Creating a new database automatically opens the empty database, and the active selection persists across app launches. End any active recording before managing databases.
+
+- Each database independently stores explored cells, area, level, recording session, local snapshots, and backup progress. Recording, drawing, erasing, route imports, archive restores, and exports apply only to the current database. Basemaps, fog styles, and dock display preferences are shared.
+- Tap the more button beside another database and choose **Merge into Current Database**. Preview the gained area and resulting total; confirming merges only newly explored regions. The source database stays unchanged, and a pre-merge local snapshot is created first if the target database already has data.
+- The more menu also allows renaming or deleting a database. Neither the Primary database nor the active database can be deleted. Deleting another database requires confirmation and removes its local snapshots while leaving remote backups intact.
+
+## Route Planning
+
+When not recording, open **Actions → Plan Route** and tap the map sequentially to pick start and end points. Continuing to tap turns the previous destination into a waypoint. You can undo the last point, clear the route, or tap the double-arrow button to frame the full route.
+
+- **Walk**, **Cycle**, and **Drive** send the selected points to [Huawei Map Kit route planning](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/map-navi-api/) to calculate segments in sequence. **Straight Line** connects adjacent points directly. If online routing fails, you can retry or adjust your points.
+- **Export GPX** saves the route as a GPX 1.1 track in WGS84 coordinates without modifying exploration data; you can keep editing or import it later.
+- **Import to Exploration** previews the gained area and merged level using the same GPX data. Returning lets you continue planning; tapping **Confirm Merge** writes newly explored cells and creates a pre-import snapshot if existing data is present. Export GPX first if you want to retain the original route.
+
+## Drawing Routes
+
+When not recording, open **Actions → Draw Route**. Drag with one finger across the map and lift to preview cleared fog and gained area; a single tap reveals one cell. Zooming the map or changing **Path Width** does not alter which cells are written.
+
+- **Move** lets you pan and zoom the map. Switching back to **Draw** begins a new stroke each time you touch down.
+- **Connect** joins sequential taps with straight lines. You can switch to **Move** to adjust the view and return to **Connect** to continue. Tap **End Segment** so the next tap starts a separate line segment.
+- You can undo and redo stroke by stroke or point by point. To keep the route geometry, tap **Export GPX** first—every stroke and line segment is saved separately, including sections overlapping already explored areas.
+- Tap **Save** to write only newly explored cells to the active database while creating a pre-draw local snapshot. To revert a saved drawing, select that snapshot under **Settings → Archive & Backup → Local Snapshots** and replace local data. Replacing also removes any progress made after that snapshot, so inspect the preview carefully first.
+
+## Erasing Tracks
+
+When not recording, tap the edit icon (square with pencil) on the dock and choose **Eraser** in the **Actions** panel. Use **Move** to find the area you want to edit.
+
+- **Single Cell** automatically zooms to level 19, displaying explored cells in blue. Tap or drag and release to erase the single cell under the release point, marked in red as pending removal.
+- **Brush** works at street-level zoom (above level 15); choose a brush size and paint along the track. Every stroke supports undo and redo.
+- All edits can be canceled before saving. Confirming creates a pre-erase snapshot and writes the changes in the same database transaction. To recover prior tracks, merge the pre-edit snapshot from **Settings → Archive & Backup → Local Snapshots**. If an older VRSS file still contains erased regions, use **Export Explored Area Only** to export a clean map.
+
+## Import and Export
+
+- Tap the gear icon on the dock and select **Archive & Backup**. You can create or export snapshots while recording, though importing requires stopping recording first. The system file picker accepts FWSS and VRSS files and detects the format from file contents.
+- **Import GPX Track** supports UTF-8 track segments and routes, keeps separate segments disconnected, and ignores standalone waypoints. Timestamped trackpoints split into a new segment whenever the interval exceeds 15 seconds, timestamps are not strictly increasing, an adjacent point lacks a timestamp, or implied speed exceeds 1,300 km/h. If a single point exceeds the speed limit in both directions while its neighbors connect normally, that isolated outlier is skipped. Routes and tracks without timestamps are drawn with their original segmentation.
+- The import preview shows split segments, skipped points, gained area, and merged level. Confirming merges only new areas without saving raw tracks. A single GPX file is limited to 24 MiB and 250,000 points; longer routes must be split.
+- **Export VRSS** can export only the explored area, or use an existing merged VRSS source file to preserve its badges, pins, and daily records while updating only the map with newly explored areas. Because the app database stores only exploration cells, keep your original VRSS file if you plan to reuse it on future exports.
+- Restore previews default to merging only newly discovered areas. Choosing **Replace Local Data** shows any area that would be lost and requires a second confirmation. Whenever local data already exists, restoring an archive or importing a track automatically saves a local snapshot first. Uninstalling the app removes local databases and sandboxed snapshots.
+- Local snapshots share unchanged bitmaps with the live map. After creating a snapshot, a block's prior bitmap is preserved only when that block is first modified. Deleting one snapshot never affects other snapshots. Full FWSS files are generated only when exporting a local snapshot or backing up to WebDAV.
+
+## Exploration Calendar and Map Diff
+
+Open **Exploration Calendar** in **Exploration** to view WebDAV snapshots for the active database by device local date. Single and double dots on the calendar indicate one or multiple snapshots on that day. Dates represent backup timestamps, so changes spanning multiple days cannot be attributed to a single exploration day.
+
+Tap the month header to jump by year. Selecting a snapshot defaults to comparing it with the previous snapshot, or with the current local map if it is the earliest snapshot. Tap **Baseline** or **Compare** to choose any two snapshots. When a day has multiple snapshots, tap the date to pick by time, format, and file size, or compare that day's first and last snapshots directly. Selecting a snapshot in **Backup History** also lets you compare it directly against the previous snapshot or the current map.
+
+Opening the calendar fetches only the directory listing; selected snapshots are downloaded only after tapping **View Map Diff**. When comparing two snapshots, the top toggle switches between **Before / Diff / After**; when comparing against local data, it shows **Snapshot / Diff / Current**. Panning and pinch-zooming preserve the viewport across layer switches. Tap **Added** or **Removed** at the bottom to isolate either region. Teal indicates added areas, coral indicates removed areas, and warm gold stays reserved for live recording on the main map. Comparing snapshots never restores data or writes exploration records.
+
+## Backup
+
+In **Archive & Backup**, connect a WebDAV service supporting HTTPS and Basic authentication. The server URL should be the final WebDAV endpoint using a system-trusted certificate. Username and password are stored in the system secure credential store and verified by read-back before reporting connection success.
+
+All databases share one WebDAV connection while storing snapshots in separate directories. The root directory is relative to the server URL, may contain non-ASCII characters and spaces, and defaults to the server root when left blank. With root set to `Fow`, the Primary database always uses `Fow/Databases/Primary.fwdb/Snapshots/`, and a database named `Flight` uses `Fow/Databases/Flight.fwdb/Snapshots/`. If the endpoint URL already includes a database path, the app resolves the corresponding directory for the active database. Tap **WebDAV** to view the snapshot directory and auto-backup settings for the current database.
+
+If credentials are temporarily unreadable, unlock the device and tap **Retry Reading**. If credentials are missing, tap **Reconnect** and re-enter the original server URL, username, password, and root directory to test and save. To change a password, tap **WebDAV → Update Connection** directly without disconnecting first.
+
+A local digest of the server URL, username, and resolved snapshot directories is saved to verify reconnection targets. Reconnecting to the same location preserves each database's backup progress and auto-backup settings. If both old credentials and the digest are unavailable, verify that the server, account, and directories match completely before selecting **Same location, keep settings**. Switching to a different location resets local backup progress and turns off auto-backup across databases while leaving historical snapshots on the server untouched.
+
+New databases have auto-backup disabled by default. Each database can independently configure daily backups and Wi-Fi-only restrictions. Renaming a secondary database writes new backups to the new directory without touching the old one; creating a new database with the original name lets you inspect the old directory's backup history again. Disconnecting WebDAV turns off auto-backup for all databases.
+
+Connection testing lists the snapshot directory, then writes, reads back, and deletes a randomly named test file. It prompts before creating missing directories during a test. Once connected, backups automatically create missing subdirectories as needed. Backup history and restores read from the same snapshot directory and never move or delete files in other directories.
+
+In **Backup History**, tapping a snapshot and choosing **Inspect Restore Preview** downloads, verifies, and diffs it against the map before writing anything on confirmation. The history page caches the most recent preview in memory. Selecting it again reuses the cached result if the server confirms the file is unchanged and local exploration data has not changed. When the server does not support version validation, the file is re-downloaded and redundant diffing is skipped if the content is identical.
+
+Manual backup is available anytime. Daily auto-backup is off by default and defaults to Wi-Fi-only when first enabled. Changes are checked via system scheduling, on returning to the foreground, and when stopping recording, deduplicated by device local date and content digest. A successful manual backup also updates that day's backup status. Background schedule timing is determined by the system.
+
+New FWSS backups use the filename `Snapshot-YYYYMMDDTHHmmss±HHmm.fwss`. Both manual and automatic backups upload via standard `PUT`, overwriting only files with the same name while preserving older snapshots. Backup state updates only after upload and byte-for-byte read-back verification succeed. Backup history supports restoring from existing FWSS or VRSS files. Disconnecting removes local credentials while keeping server files intact. Because snapshots contain location-related data, use a private directory.
+
+## Data and Validation Boundaries
+
+Whenever a valid fix adds new exploration cells, modified 64 × 64 bitmap blocks (512 bytes each) and session state are immediately written to the local relational database. While valid fixes continue arriving without adding new cells, session state is saved roughly every 15 seconds. The app saves the last camera viewport and never stores point-by-point trip logs. Fixes with an accuracy radius over 35 m, age over 15 seconds, or clear jumps are filtered out. Area is calculated row by row by latitude. Single snapshots are capped at 100 MiB for import, export, and network transfer.
+
+## Development
+
+Run all commands below from `harmony/`. Open this directory in DevEco Studio to load the project.
+
+### Host Tests
+
+Requires Node.js 24, Bash, a C++17 compiler, Node-API headers, and zlib. On macOS, use Xcode Command Line Tools; on Ubuntu, install `build-essential` and `zlib1g-dev`. Set `NODE_INCLUDE_DIR` to the directory containing `node_api.h` if needed.
+
+```sh
+npm ci
+npm test
+```
+
+Tests load ArkTS services via `scripts/register-arkts.mjs` and run against SQLite alongside the app's C++ fog-rendering and snapshot-comparison code. External platform APIs such as location, background tasks, and WebDAV are provided by test doubles, requiring no device, Map Kit account, or signing setup.
+
+### Building the HAP
+
+Install DevEco Studio with HarmonyOS SDK 26 and the native toolchain. On macOS, run the command below; the script invokes DevEco Studio's bundled Node, JDK, OHPM, and Hvigor.
+
+```sh
+npm run build
+```
+
+The default installation path is `/Applications/DevEco-Studio.app/Contents`. Set `DEVECO_STUDIO_HOME` to the corresponding `Contents` directory for a custom location, or set `DEVECO_SDK_HOME` for a separate SDK path. The first build requires internet access to install OHPM dependencies.
+
+Without local configuration, the default bundle name is `io.github.jikkai.ohfow`, producing `entry/build/default/outputs/default/entry-default-unsigned.hap`. This package verifies compilation and packaging without online map services configured.
+
+### Map Kit and Device Signing
+
+1. Register your HarmonyOS app in [AppGallery Connect](https://developer.huawei.com/consumer/cn/service/josp/agc/index.html), enable Map Kit for the app, and link your signing certificate as required in the console.
+2. Run `cp app.local.example.json app.local.json`, then fill in your registered `bundleName` and OAuth `clientId`. Keep double quotes around the decimal `clientId` string to preserve precision; no client secret is required.
+3. Configure debug signing in DevEco Studio for the same bundle name. For CLI builds, copy the matching object from the generated `signingConfigs` array into `signing-config.local.json`, keeping certificates and keys outside the repository. Do not commit `build-profile.json5` containing signing configuration.
+4. Re-run `npm run build`. The signed package is written to `entry/build/default/outputs/default/entry-default-signed.hap`. Verify basemaps, route planning, foreground/background recording, and tapping the notification to return to the map on a physical device.
+
+Both local JSON files are gitignored. Hvigor injects the bundle name and `client_id` into the build manifests without modifying tracked source files. Changing the bundle name uses a separate app sandbox; export any exploration data you want to keep before switching signatures or uninstalling.
+
+### Land Mask and Dependencies
+
+The dot map's land mask is derived from [Natural Earth 1:50m Land](https://www.naturalearthdata.com/downloads/50m-physical-vectors/50m-land/). `land.bin` is a 2048 × 1024 offline land bitmap of equirectangular samples spanning 90° N to 90° S; footprints are computed exclusively on-device. To regenerate the mask, download the [vector dataset](https://naturalearth.s3.amazonaws.com/50m_physical/ne_50m_land.zip) and run the following command from `harmony/`:
+
+```sh
+unzip -p ne_50m_land.zip ne_50m_land.shp | node scripts/land.mjs
+```
+
+FWSS and VRSS encoding is implemented in [Archive.ts](entry/src/main/ets/core/Archive.ts) and [Model.ts](entry/src/main/ets/core/Model.ts).
+
+During builds, [collectLicenses](entry/hvigorfile.ts) reads license and notice files from the third-party dependencies resolved by Hvigor and generates `entry/build/generated/licenses/rawfile/third-party-licenses.txt`, packaged into `resources/rawfile/` in the HAP. Generated files do not need to be committed. If a dependency lacks a license file, the build log identifies the package name and version.

@@ -1,0 +1,593 @@
+import type { common } from '@kit.AbilityKit';
+import type { BusinessError } from '@kit.BasicServicesKit';
+import type { Bitmap, ChangeFilter, IComparison, MapPhase } from '../core/Comparison';
+import type { Drawing } from '../core/Drawing';
+import type { Eraser, IGrid } from '../core/Eraser';
+import type { ICell, IFix, IPoint } from '../core/Fog';
+import type { Storage } from './Storage';
+import { display } from '@kit.ArkUI';
+import { sensor } from '@kit.SensorServiceKit';
+import { map, mapCommon } from '@kit.MapKit';
+import { bearing } from '../core/Bearing';
+import { changeView } from '../core/Comparison';
+import { coordinate, origin, project, WORLD } from '../core/Fog';
+import { followZoom } from '../core/Tracking';
+import { MistLayer } from './MistLayer';
+import { mapToWgs84, RouteLayer } from './RouteLayer';
+
+export class MapScene {
+  private comparison?: IComparison;
+  private phase: MapPhase = '差异';
+  private filter: ChangeFilter = '全部';
+  private empty: Bitmap = new Map();
+  private closed = false;
+  private framing = 0;
+  private fog?: MistLayer;
+  options: mapCommon.MapOptions;
+  private follow = false;
+  private edit?: Eraser | Drawing;
+  private anchor?: map.Marker;
+  private anchorSerial = 0;
+  private route?: RouteLayer;
+  private moving = false;
+  private toggle: () => void;
+  private onFollow: (active: boolean) => void;
+  private context: common.UIAbilityContext;
+  private store: Storage;
+  private controller?: map.MapComponentController;
+  private marker?: map.Marker;
+  private pointer?: map.Marker;
+  private visible = false;
+  private listening = false;
+  private angle?: number;
+  private course?: number;
+  private shown?: number;
+  private rotation = 0;
+  private loaded: () => void;
+  private radius?: map.MapCircle;
+  private update: (status: string) => void;
+  private revision = -1;
+  private highlights?: Map<number, Uint8Array>;
+  private serial = 0;
+  private timeout = -1;
+  private flash = -1;
+
+  constructor(context: common.UIAbilityContext, store: Storage, bottom: number, dark: boolean, update: (status: string) => void,
+    toggle: () => void, onFollow: (active: boolean) => void, loaded: () => void, comparison?: IComparison) {
+    this.loaded = loaded;
+    this.toggle = toggle;
+    this.onFollow = onFollow;
+    this.store = store;
+    this.comparison = comparison;
+    this.context = context;
+    this.update = update;
+    const camera = store.value('camera');
+    const view = comparison ? changeView(comparison, '全部') : undefined;
+    this.options = {
+      mapType: store.value('satellite') === '1' ? mapCommon.MapType.SATELLITE : mapCommon.MapType.STANDARD,
+      dayNightMode: dark ? mapCommon.DayNightMode.NIGHT : mapCommon.DayNightMode.DAY,
+      position: view ? { target: view.target, zoom: view.zoom } : camera ? JSON.parse(camera) as mapCommon.CameraPosition :
+        { target: { latitude: 30, longitude: 110 }, zoom: 4 },
+      scrollGesturesEnabled: true, zoomGesturesEnabled: true,
+      zoomControlsEnabled: false, tiltGesturesEnabled: false, rotateGesturesEnabled: false,
+      myLocationControlsEnabled: false, scaleControlsEnabled: !comparison, compassControlsEnabled: false,
+      maxZoom: 19, sphereEnabled: false, padding: { bottom }, logoScale: 0.8
+    };
+    this.timeout = setTimeout(() => this.reportLoadIssue('底图加载较慢，请检查网络。本机记录仍可使用。'), 15000);
+  }
+
+  private reportLoadIssue(message: string): void {
+    const configured = this.context.currentHapModuleInfo.metadata?.some(item => item.name === 'client_id' && !!item.value);
+    this.update(configured ? message : '此版本未配置华为地图服务。本机记录仍可使用。');
+  }
+
+  insets(bottom: number): void {
+    this.options.padding = { bottom };
+    this.controller?.setPadding({ bottom });
+    this.fog?.move();
+    this.controller?.setLogoPadding({ left: 40, bottom });
+  }
+
+  ready = (err: BusinessError, controller: map.MapComponentController): void => {
+    if (this.closed) return;
+    if (err || !controller) {
+      clearTimeout(this.timeout);
+      this.reportLoadIssue('底图加载失败，请检查网络或地图服务授权后重试。');
+      return;
+    }
+    this.controller = controller;
+    controller.setLogoPadding({ left: 40, bottom: this.options.padding!.bottom });
+    controller.setBuildingEnabled(false);
+    this.restoreLayers();
+    const events = controller.getEventManager();
+    events.on('mapLoad', () => {
+      if (this.closed) return;
+      clearTimeout(this.timeout);
+      this.fog?.move();
+      this.update('');
+      if (this.comparison) this.fitChanges();
+    });
+    events.on('mapClick', (point: mapCommon.LatLng) => {
+      if (this.route) this.route.tap(point);
+      else this.toggle();
+    });
+    events.on('cameraMoveStart', (reason: number) => {
+      this.moving = true;
+      if (reason === 1 || reason === 2) {
+        this.framing++;
+        this.track(false);
+      }
+    });
+    events.on('cameraMove', () => this.fog?.move());
+    events.on('cameraMoveCancel', () => {
+      this.moving = false;
+      this.fog?.move();
+    });
+    events.on('cameraIdle', () => {
+      this.fog?.move();
+      this.moving = false;
+      if (this.comparison || this.closed) return;
+      const camera = controller.getCameraPosition();
+      try {
+        this.store.save('camera', JSON.stringify(camera));
+      } catch {
+        this.update('无法保存地图视野，请检查可用空间。');
+      }
+    });
+    this.resetFog();
+    this.loaded();
+  };
+
+  get satellite(): boolean {
+    return this.options.mapType === mapCommon.MapType.SATELLITE;
+  }
+
+  setDark(dark: boolean): void {
+    const mode = dark ? mapCommon.DayNightMode.NIGHT : mapCommon.DayNightMode.DAY;
+    if (mode === this.options.dayNightMode) return;
+    this.options.dayNightMode = mode;
+    if (this.controller && !this.satellite) this.restoreLayers();
+  }
+
+  setSatellite(enabled: boolean): void {
+    const controller = this.controller;
+    if (!controller) throw new Error('地图尚未就绪。');
+    if (this.satellite === enabled) return;
+    const previous = controller.getMapType();
+    const next = enabled ? mapCommon.MapType.SATELLITE : mapCommon.MapType.STANDARD;
+    // Change only the base tiles. Keep the camera, fog overlay and location markers attached.
+    controller.setMapType(next);
+    try {
+      if (controller.getMapType() !== next) throw new Error('底图不可用。');
+      this.store.save('satellite', enabled ? '1' : '0');
+    } catch (error) {
+      controller.setMapType(previous);
+      throw error as Error;
+    }
+    this.options.mapType = next;
+    this.restoreLayers();
+  }
+
+  get traffic(): boolean {
+    return this.controller?.isTrafficEnabled() ?? false;
+  }
+
+  setTraffic(enabled: boolean): void {
+    const controller = this.controller;
+    if (!controller || this.satellite) throw new Error('实时路况仅适用于标准地图。');
+    const previous = controller.isTrafficEnabled();
+    if (enabled === previous) return;
+    try {
+      controller.setTrafficEnabled(enabled);
+      if (controller.isTrafficEnabled() !== enabled) throw new Error('路况暂不可用。');
+      this.store.save('traffic', enabled ? '1' : '0');
+    } catch (error) {
+      controller.setTrafficEnabled(previous);
+      throw error as Error;
+    }
+  }
+
+  private restoreLayers(): void {
+    if (!this.satellite && this.controller) {
+      try {
+        const mode = this.options.dayNightMode!;
+        if (this.controller.getDayNightMode() !== mode) this.controller.setDayNightMode(mode);
+      } catch { this.update('无法切换底图外观。'); }
+    }
+    this.setDetails();
+    // Map Kit can report traffic as enabled on satellite imagery without drawing it.
+    const enabled = !this.satellite && this.store.value('traffic') === '1';
+    try {
+      if (this.traffic !== enabled) this.controller?.setTrafficEnabled(enabled);
+      if (this.traffic !== enabled) this.update('路况暂不可用。');
+    } catch {
+      this.update('路况暂不可用。');
+    }
+  }
+
+  setDetails(): void {
+    if (this.satellite) return;
+    const roads = this.store.value('roadNames') === '1';
+    const transit = this.store.value('transit') === '1';
+    // On device the individual subway/railway selectors leave widths unchanged.
+    // Widen only transit fills so Map Kit retains line colors and railway dashes.
+    const railWidth = transit ? '{ "mapFeature": "transit", "options": "geometry.fill", "paint": { "weight": 2 } },' : '';
+    const night = this.options.dayNightMode === mapCommon.DayNightMode.NIGHT;
+    const land = night ? '#314359' : '#E2EAF2';
+    const water = night ? '#154778' : '#73B6E9';
+    this.controller?.setCustomMapStyle({ styleContent: `[
+      { "mapFeature": "poi", "visibility": false },
+      { "mapFeature": "road", "options": "labels.text.fill", "visibility": ${roads} },
+      { "mapFeature": "transit", "visibility": ${transit} },${railWidth}
+      { "mapFeature": "landcover", "options": "geometry.fill", "paint": { "color": "${land}" } },
+      { "mapFeature": "landcover", "options": "labels.text.fill", "visibility": false },
+      { "mapFeature": "landcover.natural", "options": "geometry.fill", "paint": { "color": "${land}" } },
+      { "mapFeature": "water", "options": "geometry.fill", "paint": { "color": "${water}" } }
+    ]` }).catch(() => this.update('底图样式暂不可用'));
+  }
+
+  private async corrected(p: IPoint): Promise<mapCommon.LatLng> {
+    const location: mapCommon.LatLng = { latitude: p.latitude, longitude: p.longitude };
+    const input: mapCommon.CoordinateLatLng = { location, coordinateType: mapCommon.CoordinateType.WGS84 };
+    try {
+      return (await map.rectifyCoordinate(this.context, [input]))[0].location;
+    } catch {
+      return location;
+    }
+  }
+
+  setDatabase(store: Storage): void {
+    this.clearPoint();
+    this.edit = undefined;
+    this.store = store;
+    this.resetFog();
+  }
+
+  private resetFog(): void {
+    // A slow render from another library must never appear over the new one.
+    this.fog?.destroy();
+    if (!this.controller) return;
+    if (this.comparison) {
+      this.fog = new MistLayer(this.context, this.controller, () => this.phase === '之前' ? this.comparison!.start :
+        this.phase === '之后' ? this.comparison!.end : this.comparison!.union, this.store.style,
+        () => this.phase === '差异' && this.filter !== '减少' ? this.comparison!.gain : this.empty,
+        () => this.phase !== '差异' ? undefined : this.filter !== '新增' ? this.comparison!.loss : this.empty);
+      this.fog.move();
+      return;
+    }
+    this.highlights = this.store.highlights;
+    this.fog = new MistLayer(this.context, this.controller, () => this.edit?.blocks ?? this.store.blocks,
+      this.store.style, () => this.store.highlights);
+    this.fog.move();
+    this.revision = this.store.revision;
+  }
+
+  refresh(force: boolean = false): void {
+    if (this.highlights !== this.store.highlights) {
+      const previous = this.highlights;
+      this.highlights = this.store.highlights;
+      if (previous && this.revision === this.store.revision && !force) {
+        if (previous.size) this.invalidate(previous.size > 128 ? [] : Array.from(previous.keys()));
+        return;
+      }
+      force = true;
+    }
+    if (!force && this.revision === this.store.revision) return;
+    this.invalidate(force || this.revision + 1 !== this.store.revision ? [] : this.store.changedKeys);
+    this.revision = this.store.revision;
+  }
+
+  showChanges(data: IComparison, phase: MapPhase, filter: ChangeFilter): void {
+    if (!this.comparison) return;
+    const changed = this.comparison !== data;
+    this.comparison = data;
+    this.phase = phase;
+    this.filter = filter;
+    this.invalidate([]);
+    if (changed) this.fitChanges();
+  }
+
+  private fitChanges(): void {
+    if (!this.comparison || !this.controller) return;
+    const view = changeView(this.comparison, this.filter);
+    if (!view) return;
+    const request = ++this.framing;
+    this.corrected(view.target).then((point: mapCommon.LatLng) => {
+      if (request === this.framing) this.controller?.moveCamera(map.newLatLng(point, view.zoom));
+    }).catch(() => this.update('无法定位差异区域，请手动移动地图。'));
+  }
+
+  private invalidate(keys: number[]): void {
+    this.fog?.refresh(this.store.style, keys);
+  }
+
+  track(active: boolean): void {
+    if (this.follow === active) return;
+    this.follow = active;
+    this.onFollow(active);
+  }
+
+  displayChanged(): void {
+    this.fog?.move();
+    try {
+      const rotation = display.getDefaultDisplaySync().rotation;
+      if (rotation !== this.rotation) {
+        this.rotation = rotation;
+        this.angle = undefined;
+      }
+    } catch { /* Keep the current rotation while a screen is being detached. */ }
+  }
+
+  clearPoint(): void {
+    this.serial++;
+    this.track(false);
+    this.marker?.remove();
+    this.marker = undefined;
+    this.pointer?.remove();
+    this.pointer = undefined;
+    this.radius?.remove();
+    this.radius = undefined;
+    this.course = undefined;
+    this.shown = undefined;
+  }
+
+  active(visible: boolean): void {
+    this.visible = visible;
+    if (visible && this.pointer && !this.listening) {
+      try {
+        this.displayChanged();
+        sensor.on(sensor.SensorId.ORIENTATION, this.orient, { interval: 100000000 });
+        this.listening = true;
+      } catch { /* Use the direction of travel on devices without a compass. */ }
+    } else if (!visible && this.listening) {
+      this.listening = false;
+      try { sensor.off(sensor.SensorId.ORIENTATION, this.orient); } catch { /* Already detached. */ }
+      this.angle = undefined;
+    }
+    this.pointDirection();
+  }
+
+  private orient = (event: sensor.OrientationResponse): void => {
+    if (!this.listening) return;
+    this.angle = event.accuracy === sensor.SensorAccuracy.ACCURACY_UNRELIABLE ? undefined :
+      bearing(this.angle, event.alpha, this.rotation);
+    this.pointDirection();
+  };
+
+  private pointDirection(): void {
+    if (!this.pointer) return;
+    const direction = this.visible ? this.angle ?? this.course : undefined;
+    if (this.shown === direction) return;
+    if (direction !== undefined) this.pointer.setRotation(direction);
+    if ((direction === undefined) !== (this.shown === undefined)) this.pointer.setVisible(direction !== undefined);
+    this.shown = direction;
+  }
+
+  async showPoint(point: IFix, added: boolean): Promise<void> {
+    const controller = this.controller;
+    if (!controller || !this.visible || this.edit) return;
+    const serial = ++this.serial;
+    const position = await this.corrected(point);
+    if (serial !== this.serial || !this.visible || this.edit) return;
+    if (this.follow) {
+      const camera = controller.getCameraPosition();
+      const zoom = followZoom(camera.zoom);
+      if (zoom !== camera.zoom || Math.abs(camera.target.latitude - position.latitude) > 0.000001 ||
+        Math.abs(camera.target.longitude - position.longitude) > 0.000001) {
+        controller.animateCamera(map.newLatLng(position, zoom), 420);
+      }
+    }
+    if (!this.marker) {
+      const marker = await controller.addMarker({
+        position, icon: $r('app.media.pin'), anchorU: 0.5, anchorV: 0.5, clickable: false, zIndex: 5
+      });
+      if (serial !== this.serial) { marker.remove(); return; }
+      this.marker = marker;
+    }
+    if (!this.pointer) {
+      const pointer = await controller.addMarker({
+        position, icon: $r('app.media.heading'), anchorU: 0.5, anchorV: 0.5, clickable: false, visible: false, zIndex: 4
+      });
+      if (serial !== this.serial) { pointer.remove(); return; }
+      this.pointer = pointer;
+      this.active(this.visible);
+    }
+    this.marker.setPosition(position);
+    this.pointer.setPosition(position);
+    this.course = point.course;
+    this.pointDirection();
+    const radius = Math.min(500, point.accuracy);
+    if (!this.radius) {
+      const circle = await controller.addCircle({
+        center: position, radius, strokeWidth: 1, strokeColor: 0x8861B2FF, fillColor: 0x402780FF, zIndex: 3
+      });
+      if (serial !== this.serial) { circle.remove(); return; }
+      this.radius = circle;
+    }
+    this.radius.setCenter(position);
+    this.radius.setRadius(radius);
+    if (added) {
+      clearTimeout(this.flash);
+      this.radius.setFillColor(0x99449AFF);
+      this.flash = setTimeout(() => this.radius?.setFillColor(0x402780FF), 1200);
+    }
+  }
+
+  startRoute(tap: (point: IPoint) => void): RouteLayer {
+    if (!this.controller) throw new Error('地图尚未就绪。');
+    this.track(false);
+    this.route = new RouteLayer(this.context, this.controller, tap);
+    return this.route;
+  }
+
+  endRoute(): void {
+    this.route?.clear();
+    this.route = undefined;
+  }
+
+  previewEdit(edit?: Eraser | Drawing): void {
+    const previous = this.edit;
+    this.edit = edit;
+    if (!previous) return;
+    if (edit) {
+      if (edit.changedKeys.length) this.invalidate(edit.changedKeys);
+    } else if (previous.revision !== this.store.revision) {
+      // A successful commit publishes exactly the preview that's already visible.
+      this.revision = this.store.revision;
+    } else if (previous.canUndo) {
+      const changes = previous.changes();
+      if (changes.size) this.invalidate(Array.from(changes.keys()));
+    }
+    if (!edit) this.clearAnchor();
+  }
+
+  async drawStroke(edit: Drawing, pixels: ICell[], line: boolean): Promise<void> {
+    const controller = this.controller;
+    if (!controller || this.edit !== edit || this.moving) throw new Error('请等待地图停止移动。');
+    const projection = controller.getProjection();
+    const path: IPoint[] = pixels.map(p => projection.fromScreenLocation({ positionX: p.x, positionY: p.y }));
+    const points = (await mapToWgs84(this.context, [path]))[0];
+    if (this.edit !== edit || this.moving) throw new Error('地图视野已变化，请重新绘制。');
+    if (line) edit.vertex(points[0]);
+    else edit.stroke(points);
+  }
+
+  private clearAnchor(): void {
+    this.anchorSerial++;
+    this.anchor?.remove();
+    this.anchor = undefined;
+  }
+
+  async lineAnchor(edit: Drawing): Promise<void> {
+    const controller = this.controller;
+    if (!controller || edit !== this.edit) return;
+    const point = edit.anchor;
+    if (!point) {
+      this.clearAnchor();
+      return;
+    }
+    const serial = ++this.anchorSerial;
+    const position = await this.corrected(point);
+    if (serial !== this.anchorSerial) return;
+    if (this.anchor) {
+      this.anchor.setPosition(position);
+      return;
+    }
+    try {
+      const marker = await controller.addMarker({
+        position, icon: $r('app.media.pin'), anchorU: 0.5, anchorV: 0.5, clickable: false, zIndex: 9
+      });
+      if (serial !== this.anchorSerial) marker.remove();
+      else this.anchor = marker;
+    } catch {
+      if (serial === this.anchorSerial) throw new Error('无法显示连线端点。');
+    }
+  }
+
+  anchorPixel(): ICell | undefined {
+    if (!this.anchor || !this.controller) return undefined;
+    const p = this.controller.getProjection().toScreenLocation(this.anchor.getPosition());
+    return { x: p.positionX, y: p.positionY };
+  }
+
+  canDraw(): boolean {
+    return !!this.controller && this.controller.getCameraPosition().zoom >= 15;
+  }
+
+  setDrawing(drawing: boolean): void {
+    this.controller?.setScrollGesturesEnabled(!drawing);
+    this.controller?.setZoomGesturesEnabled(!drawing);
+  }
+
+  async cellGrid(viewWidth: number, density: number): Promise<IGrid> {
+    const controller = this.controller;
+    const edit = this.edit;
+    if (!controller || !edit) throw new Error('地图尚未就绪。');
+    const camera = controller.getCameraPosition();
+    if (camera.zoom < 18.99) {
+      await controller.animateCameraStatus(map.newLatLng(camera.target, 19), 300);
+    }
+    const view = controller.getCameraPosition();
+    if (view.zoom < 18.99 || edit !== this.edit) throw new Error('请放大地图后再试。');
+    const projection = controller.getProjection();
+    const left = project(projection.fromScreenLocation({ positionX: 0, positionY: 0 }));
+    const right = project(projection.fromScreenLocation({ positionX: viewWidth, positionY: 0 }));
+    const wide = (right.x - left.x + WORLD) % WORLD;
+    const step = viewWidth / wide / density;
+    if (!Number.isFinite(step) || step < 4) throw new Error('无法确定探索格的大小。');
+    const center = project(view.target);
+    const input: mapCommon.CoordinateLatLng = { location: view.target, coordinateType: mapCommon.CoordinateType.WGS84 };
+    const result = await map.rectifyCoordinate(this.context, [input]);
+    const corrected = project(result[0].location);
+    return { left: left.x - (corrected.x - center.x), top: left.y - (corrected.y - center.y), step };
+  }
+
+  async eraseStroke(edit: Eraser, pixels: ICell[], radius: number): Promise<boolean> {
+    const controller = this.controller;
+    if (!controller || this.edit !== edit || this.moving) throw new Error('请等待地图停止移动。');
+    const camera = controller.getCameraPosition();
+    if (camera.zoom < 15) throw new Error('请切换到移动，放大地图后再擦除。');
+    const projection = controller.getProjection();
+    const at = (p: ICell): ICell => project(projection.fromScreenLocation({ positionX: p.x, positionY: p.y }));
+    const a = at({ x: 0, y: 0 });
+    const b = at({ x: radius, y: 0 });
+    const width = Math.min(Math.abs(b.x - a.x), WORLD - Math.abs(b.x - a.x));
+    const points = pixels.map(at);
+    // Undo the exact local displacement used when rendering a fog tile. Never
+    // erase at an uncorrected position if the coordinate service is unavailable.
+    const span = WORLD / Math.pow(2, Math.floor(camera.zoom));
+    const shifts = new Map<number, ICell>();
+    for (const p of points) {
+      const u = Math.floor(p.x / span);
+      const v = Math.floor(p.y / span);
+      const key = v * (WORLD / span) + u;
+      let shift = shifts.get(key);
+      if (!shift) {
+        const x = (u + 0.5) * span;
+        const y = (v + 0.5) * span;
+        const center = coordinate(x, y);
+        const input: mapCommon.CoordinateLatLng = { location: { latitude: center.latitude, longitude: center.longitude },
+          coordinateType: mapCommon.CoordinateType.WGS84 };
+        const result = await map.rectifyCoordinate(this.context, [input]);
+        const adjusted = project(result[0].location);
+        shift = { x: adjusted.x - x, y: adjusted.y - y };
+        shifts.set(key, shift);
+      }
+      p.x = (p.x - shift.x + WORLD) % WORLD;
+      p.y -= shift.y;
+    }
+    if (this.edit !== edit || this.moving || !Number.isFinite(width) || width <= 0) throw new Error('请重新擦除。');
+    return edit.stroke(points, Math.max(0.71, width));
+  }
+
+  async focusGap(point: IPoint): Promise<void> {
+    const position = await this.corrected(point);
+    this.track(false);
+    this.controller?.moveCamera(map.newLatLng(position, 17));
+  }
+
+  async focusImport(blocks: Map<number, Uint8Array>): Promise<void> {
+    // Restoring the checkpoint before a library's first stroke has no target.
+    if (!blocks.size) return;
+    const id = blocks.keys().next().value as number;
+    const cell = origin(id);
+    const position = await this.corrected(coordinate(cell.x + 32, cell.y + 32));
+    this.track(false);
+    this.controller?.moveCamera(map.newLatLng(position, 14));
+  }
+
+  destroy(): void {
+    this.closed = true;
+    this.framing++;
+    this.endRoute();
+    this.clearAnchor();
+    this.edit = undefined;
+    this.active(false);
+    this.fog?.destroy();
+    this.fog = undefined;
+    clearTimeout(this.timeout);
+    clearTimeout(this.flash);
+    this.serial++;
+    this.controller = undefined;
+  }
+}

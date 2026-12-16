@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.16)
+project(mist LANGUAGES CXX)
+add_library(mist SHARED mist.cpp snapshot.cpp)
+target_compile_features(mist PRIVATE cxx_std_17)
+target_compile_options(mist PRIVATE -O2 -Wall -Wextra)
+target_link_libraries(mist PRIVATE libace_napi.z.so libz.so)

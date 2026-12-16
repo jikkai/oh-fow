@@ -1,0 +1,10 @@
+{
+  "apiType": "stageMode",
+  "buildOption": {
+    "externalNativeOptions": { "path": "./src/main/cpp/CMakeLists.txt" }
+  },
+  "targets": [{
+    "name": "default",
+    "resource": { "directories": ["./src/main/resources", "./build/generated/licenses"] }
+  }]
+}

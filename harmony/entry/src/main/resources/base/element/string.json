@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "location_reason", "value": "在地图上显示你的位置，记录时消除走过区域的迷雾。" },
+    { "name": "background_reason", "value": "开始记录后，锁屏或切换应用时继续消除走过区域的迷雾。" }
+  ]
+}

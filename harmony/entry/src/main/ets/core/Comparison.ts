@@ -1,0 +1,102 @@
+import type { IPoint } from './Fog';
+import { coordinate, origin, WORLD } from './Fog';
+
+export type Bitmap = Map<number, Uint8Array>;
+export type MapPhase = '之前' | '差异' | '之后';
+export type ChangeFilter = '全部' | '新增' | '减少';
+
+export interface IComparison {
+  start: Bitmap;
+  end: Bitmap;
+  union: Bitmap;
+  gain: Bitmap;
+  loss: Bitmap;
+  added: number;
+  removed: number;
+}
+
+export interface IView {
+  target: IPoint;
+  zoom: number;
+}
+
+export interface IMapDelta {
+  changed: ArrayBuffer;
+  missing: ArrayBuffer;
+  added: number;
+  removed: number;
+}
+
+// Only visit the native comparator's changed records. A block present on
+// one side only can share its bitmap, including when a drawing was erased.
+export function comparison(base: Bitmap, delta: IMapDelta, reverse: boolean): IComparison {
+  const incoming = new Map(base);
+  const union = new Map(base);
+  const gain: Bitmap = new Map();
+  const loss: Bitmap = new Map();
+  const keys = new DataView(delta.changed);
+  for (let i = 0; i < delta.changed.byteLength; i += 516) {
+    const key = keys.getUint32(i, true);
+    const next = new Uint8Array(delta.changed, i + 4, 512);
+    const old = base.get(key);
+    incoming.set(key, next);
+    if (!old) {
+      gain.set(key, next);
+      union.set(key, next);
+      continue;
+    }
+    const plus = new Uint8Array(512);
+    const minus = new Uint8Array(512);
+    const combined = new Uint8Array(512);
+    let added = 0;
+    let removed = 0;
+    for (let j = 0; j < 512; j++) {
+      plus[j] = next[j] & ~old[j];
+      minus[j] = old[j] & ~next[j];
+      combined[j] = old[j] | next[j];
+      added |= plus[j];
+      removed |= minus[j];
+    }
+    if (added) gain.set(key, plus);
+    if (removed) loss.set(key, minus);
+    union.set(key, added ? (removed ? combined : next) : old);
+  }
+  new Uint32Array(delta.missing).forEach((key: number) => {
+    incoming.delete(key);
+    loss.set(key, base.get(key)!);
+  });
+  return reverse ? { start: incoming, end: base, union, gain: loss, loss: gain, added: delta.removed, removed: delta.added } :
+    { start: base, end: incoming, union, gain, loss, added: delta.added, removed: delta.removed };
+}
+
+// Frame the changed blocks in projected coordinates. Exclude the largest
+// empty longitudinal gap, so changes near the date line stay together.
+export function changeView(data: IComparison, filter: ChangeFilter): IView | undefined {
+  const columns = new Set<number>();
+  let low = WORLD;
+  let high = 0;
+  const visit = (blocks: Bitmap): void => {
+    for (const key of blocks.keys()) {
+      const cell = origin(key);
+      low = Math.min(low, cell.y);
+      high = Math.max(high, cell.y + 64);
+      columns.add(cell.x);
+    }
+  };
+  if (filter !== '减少') visit(data.gain);
+  if (filter !== '新增') visit(data.loss);
+  if (!columns.size) visit(data.union);
+  if (!columns.size) return undefined;
+  const xs = Array.from(columns).sort((a, b) => a - b);
+  let west = xs[0];
+  let gap = west + WORLD - xs[xs.length - 1];
+  for (let i = 1; i < xs.length; i++) {
+    if (xs[i] - xs[i - 1] > gap) {
+      gap = xs[i] - xs[i - 1];
+      west = xs[i];
+    }
+  }
+  const width = WORLD - gap + 64;
+  const zoom = Math.log2(WORLD / Math.max(width, high - low)) - 0.4;
+  return { target: coordinate((west + width / 2) % WORLD, (high + low) / 2), zoom: Math.max(2, Math.min(16, zoom)) };
+}
