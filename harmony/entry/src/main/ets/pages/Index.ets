@@ -3,6 +3,8 @@ import type { Appearance } from '../core/Appearance';
 import type { IFix } from '../core/Fog';
 import type { RingMode } from '../core/LevelProgress';
 import type { IStyle } from '../core/Mist';
+import type { IRoute } from '../core/Route';
+import type { IGuidance } from '../core/RouteGuidance';
 import type { ISky } from '../core/Satellites';
 import type { IHistorySelection } from '../core/Timeline';
 import type { IMotionReading, IProviderFix } from '../core/Tracking';
@@ -69,6 +71,8 @@ struct Index {
   @State editing: boolean = false;
   private edit?: Eraser | Drawing;
   @State planning: boolean = false;
+  @State guidance?: IGuidance = undefined;
+  private wasHidden = false;
   private draft?: RouteDraft;
   private hiddenMarker = false;
   @State vault: VaultState = new VaultState();
@@ -237,7 +241,8 @@ struct Index {
   }
 
   private mapPadding(): number {
-    return this.getUIContext().vp2px(this.planning ? 169 : this.compact && !this.editing ? 69 : 113) + this.bottom;
+    return this.getUIContext().vp2px(this.guidance ? 133 : this.planning ? 169 :
+      this.compact && !this.editing ? 69 : 113) + this.bottom;
   }
 
   private fold(compact: boolean): void {
@@ -304,7 +309,7 @@ struct Index {
     const request = ++this.preview;
     if (!active || !recorder || this.hiddenMarker) return;
     if (recorder.running && !recorder.wifiPaused) {
-      const point = recorder.acceptedPoint ?? recorder.lastPoint;
+      const point = this.guidance ? recorder.lastPoint : recorder.acceptedPoint ?? recorder.lastPoint;
       if (point && displayable(point, Date.now())) this.sync(point);
       return;
     }
@@ -404,7 +409,11 @@ struct Index {
       weak ? '正在等待精准定位，恢复后从新位置继续。' :
       (this.running && !recorder.background ? '仅在前台记录，离开应用后会中断。' : '');
     this.scene?.refresh();
-    if (point && this.mapVisible && !this.editing && !this.hiddenMarker) this.scene?.showPoint(point, added).catch(() => { this.status = '当前无法显示定位标记'; });
+    // Guidance can use a live preview even when recording filters reject it for fog clearing.
+    const location = point ?? (this.guidance && recorder.running ? recorder.lastPoint : undefined);
+    if (location && this.mapVisible && !this.editing && !this.hiddenMarker && displayable(location, Date.now())) {
+      this.scene?.showPoint(location, added).catch(() => { this.status = '当前无法显示定位标记'; });
+    }
     if (!this.running && this.session.active && !this.recovered && !this.pending) this.recovery();
   }
 
@@ -448,8 +457,9 @@ struct Index {
 
   private async run(action: string): Promise<void> {
     const recorder = this.recorder!;
-    if (action === 'stop') {
+    if (action === 'stop' || action === 'endGuidance') {
       await recorder.stop();
+      if (action === 'endGuidance') this.returnToPlan();
       this.mapVisibility();
       this.toast('已保存，本次新增 ' + changeText(this.store!.session.gained));
       this.autoBackup();
@@ -625,8 +635,44 @@ struct Index {
     this.insetsChanged();
   }
 
+  private guideRoute(route: IRoute): void {
+    if (this.pending || !this.planning || this.guidance || this.session.active) return;
+    this.pending = true;
+    this.startGuidance(route).catch((error: Error) => {
+      this.toast(/[\u4e00-\u9fa5]/.test(error.message) ? error.message : '无法开始沿线导航，请重试。');
+    }).finally(() => {
+      this.pending = false;
+      this.sync();
+    });
+  }
+
+  private async startGuidance(route: IRoute): Promise<void> {
+    await this.recorder!.permissions(false);
+    this.guidance = await this.scene!.startGuidance(route, (info: IGuidance) => { this.guidance = info; });
+    this.wasHidden = this.hiddenMarker;
+    this.hiddenMarker = false;
+    this.insetsChanged();
+    this.mapVisibility();
+  }
+
+  private returnToPlan(): void {
+    this.hiddenMarker = this.wasHidden;
+    this.guidance = undefined;
+    this.insetsChanged();
+    this.scene!.endGuidance();
+  }
+
   private exitRoute(): void {
-    if (this.vault.busy) return;
+    if (this.vault.busy || this.pending) return;
+    if (this.guidance) {
+      if (this.running || this.session.active) {
+        this.confirm('结束导航和记录？', '保存本次探索并返回路线规划。', '结束并保存', () => this.perform('endGuidance'));
+      } else {
+        this.returnToPlan();
+        this.mapVisibility();
+      }
+      return;
+    }
     if (this.draft?.points.length && !this.draft.exported) {
       this.confirm('放弃路线？', '尚未导出或导入的路线将丢失。', '放弃', () => this.finishRoute());
     } else this.finishRoute();
@@ -1198,7 +1244,10 @@ struct Index {
           [this.style.white ? '#E6FFFFFF' : '#CB0B1F33', 0], [this.style.white ? '#00FFFFFF' : '#000B1F33', 1]
         ] }).position({ top: 0, left: 0 }).hitTestBehavior(HitTestMode.None)
       if (this.planning) {
-        RoutePanel({ scene: this.scene!, draft: this.draft!, busy: !!this.vault.busy,
+        RoutePanel({ scene: this.scene!, draft: this.draft!, busy: !!this.vault.busy || this.pending,
+          guidance: this.guidance, following: this.following, running: this.running, paused: this.wifiPaused,
+          guide: (route: IRoute) => this.guideRoute(route), record: () => this.toggleRecord(true),
+          follow: () => { this.scene!.track(true); this.mapVisibility(); },
           close: () => this.exitRoute(),
           output: (merge: boolean, data: () => Promise<Uint8Array>) => this.routeOutput(merge, data) })
       } else if (this.editing) {
@@ -1632,7 +1681,8 @@ struct Index {
             this.note('Wi-Fi 自动暂停仅在本机匹配已连接网络的名称。卫星信息和定位详情不会写入存档。')
             this.note('记录期间可查看最近 20 个断轨区间。断点坐标只保留在内存中，结束记录后清除。')
             this.note('华为地图服务会加载当前视野内的底图。网络异常时仍可记录有效位置。')
-            this.note('步行、骑行和驾车规划会将所选地点发给华为地图计算路线。直线模式无需请求规划服务。')
+            this.note('路线规划会将所选地点发给华为地图计算路线。')
+            this.note('沿线导航在本机比对当前位置与路线。只有主动开启记录，实际走过的区域才会消雾。')
             this.note('WebDAV 只向你指定的目录上传 FWSS。文件可还原探索区域，请限制目录访问权限。')
             this.row('管理备份', '', () => this.open('存档与备份'))
           } else if (name === '关于') {

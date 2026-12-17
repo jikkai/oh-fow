@@ -4,6 +4,8 @@ import type { Bitmap, ChangeFilter, IComparison, MapPhase } from '../core/Compar
 import type { Drawing } from '../core/Drawing';
 import type { Eraser, IGrid } from '../core/Eraser';
 import type { ICell, IFix, IPoint } from '../core/Fog';
+import type { IRoute } from '../core/Route';
+import type { IGuidance } from '../core/RouteGuidance';
 import type { Storage } from './Storage';
 import { display } from '@kit.ArkUI';
 import { sensor } from '@kit.SensorServiceKit';
@@ -11,7 +13,7 @@ import { map, mapCommon } from '@kit.MapKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { bearing } from '../core/Bearing';
 import { changeView } from '../core/Comparison';
-import { coordinate, origin, project, WORLD } from '../core/Fog';
+import { coordinate, distance, origin, project, WORLD } from '../core/Fog';
 import { followZoom } from '../core/Tracking';
 import { MistLayer } from './MistLayer';
 import { mapToWgs84, RouteLayer } from './RouteLayer';
@@ -320,12 +322,13 @@ export class MapScene {
     ]` }).catch(() => this.update('底图样式暂不可用'));
   }
 
-  private async corrected(p: IPoint): Promise<mapCommon.LatLng> {
+  private async corrected(p: IPoint, requireCorrection: boolean = false): Promise<mapCommon.LatLng> {
     const location: mapCommon.LatLng = { latitude: p.latitude, longitude: p.longitude };
     const input: mapCommon.CoordinateLatLng = { location, coordinateType: mapCommon.CoordinateType.WGS84 };
     try {
       return (await map.rectifyCoordinate(this.context, [input]))[0].location;
     } catch {
+      if (requireCorrection) throw new Error('暂时无法校准定位，请稍后重试。');
       return location;
     }
   }
@@ -461,26 +464,29 @@ export class MapScene {
     const controller = this.controller;
     if (!controller || !this.visible || this.edit) return;
     const serial = ++this.serial;
-    const position = await this.corrected(point);
+    const position = await this.corrected(point, !!this.route?.guiding);
     if (serial !== this.serial || !this.visible || this.edit) return;
+    this.route?.position(position, point);
     if (this.follow) {
       const camera = controller.getCameraPosition();
-      const zoom = followZoom(camera.zoom);
-      if (zoom !== camera.zoom || Math.abs(camera.target.latitude - position.latitude) > 0.000001 ||
+      const zoom = this.route?.guiding && camera.zoom < 15 ? 17 : followZoom(camera.zoom);
+      if (this.route?.guiding && distance(camera.target, position) > 2000) {
+        controller.moveCamera(map.newLatLng(position, zoom));
+      } else if (zoom !== camera.zoom || Math.abs(camera.target.latitude - position.latitude) > 0.000001 ||
         Math.abs(camera.target.longitude - position.longitude) > 0.000001) {
         controller.animateCamera(map.newLatLng(position, zoom), 420);
       }
     }
     if (!this.marker) {
       const marker = await controller.addMarker({
-        position, icon: $r('app.media.pin'), anchorU: 0.5, anchorV: 0.5, clickable: false, zIndex: 5
+        position, icon: $r('app.media.pin'), anchorU: 0.5, anchorV: 0.5, clickable: false, zIndex: 11
       });
       if (serial !== this.serial) { marker.remove(); return; }
       this.marker = marker;
     }
     if (!this.pointer) {
       const pointer = await controller.addMarker({
-        position, icon: $r('app.media.heading'), anchorU: 0.5, anchorV: 0.5, clickable: false, visible: false, zIndex: 4
+        position, icon: $r('app.media.heading'), anchorU: 0.5, anchorV: 0.5, clickable: false, visible: false, zIndex: 10
       });
       if (serial !== this.serial) { pointer.remove(); return; }
       this.pointer = pointer;
@@ -517,6 +523,21 @@ export class MapScene {
   endRoute(): void {
     this.route?.clear();
     this.route = undefined;
+  }
+
+  async startGuidance(route: IRoute, changed: (info: IGuidance) => void): Promise<IGuidance> {
+    if (!this.route || !this.controller) throw new Error('请先规划路线。');
+    const view = cameraView(this.controller.getCameraPosition());
+    const state = await this.route.startGuidance(route, view, changed);
+    this.serial++;
+    this.track(true);
+    return state;
+  }
+
+  endGuidance(): void {
+    this.serial++;
+    this.track(false);
+    this.route?.endGuidance();
   }
 
   previewEdit(edit?: Eraser | Drawing): void {

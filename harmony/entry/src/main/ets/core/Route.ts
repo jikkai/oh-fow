@@ -1,7 +1,7 @@
 import type { IPoint } from './Fog';
 import { distance, LIMIT } from './Fog';
 
-export type RouteMode = '步行' | '骑行' | '驾车' | '直线';
+export type RouteMode = '步行' | '骑行' | '驾车';
 
 export interface IRoute {
   segments: IPoint[][];
@@ -85,9 +85,7 @@ export class RouteDraft {
     for (let i = this.legs.length; i < this.points.length - 1; i++) {
       const start = this.points[i];
       const end = this.points[i + 1];
-      const leg: IRoute = this.mode === '直线' ?
-        { segments: [[start, end]], meters: distance(start, end), seconds: 0 } :
-        await provider(this.mode, start, end);
+      const leg = await provider(this.mode, start, end);
       if (revision !== this.revision) return undefined;
       if (!leg.segments.length || !(leg.meters > 0)) throw new Error('未找到路线，请调整选点。');
       this.legs.push(leg);

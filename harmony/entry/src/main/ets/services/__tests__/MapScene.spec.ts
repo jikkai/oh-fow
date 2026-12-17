@@ -270,3 +270,73 @@ test('appearance switches recolor the standard map without losing layers or chan
   scene.setDetails();
   assert.deepEqual(rules(), enabled);
 });
+
+test('guidance follows map coordinates, expires stale cues, restores the plan and discards late fixes', async t => {
+  const { scene, controller, position, save } = await home(t);
+  const homeView = structuredClone(position);
+  const noop = () => {};
+  const overlays: { points: typeof position.target[], visible: boolean, removed: boolean, color: number }[] = [];
+  Object.assign(controller, {
+    addPolyline: async (options: { points: typeof position.target[], visible?: boolean, color: number }) => {
+      const line = { ...options, visible: options.visible ?? true, removed: false };
+      overlays.push(line);
+      return {
+        setPoints: (points: typeof position.target[]) => { line.points = points; },
+        setColor: (color: number) => { line.color = color; },
+        setVisible: (visible: boolean) => { line.visible = visible; },
+        remove: () => { line.removed = true; }
+      };
+    },
+    addMarker: async () => ({ setPosition: noop, remove: noop }),
+    addCircle: async () => ({ setCenter: noop, setRadius: noop }),
+    moveCamera: (view: typeof position) => Object.assign(position, view),
+    animateCamera: (view: typeof position) => Object.assign(position, view)
+  });
+  const rectify = async (input: unknown, batch: { location: typeof position.target }[]) => batch.map(({ location }) => ({
+    location: { latitude: location.latitude, longitude: location.longitude + 0.01 }
+  }));
+  Object.assign(mapCommon, { CoordinateType: { WGS84: 1 } });
+  Object.assign(platform.map, {
+    newLatLng: (target: typeof position.target, zoom: number) => ({ target, zoom }), rectifyCoordinate: rectify
+  });
+  const resource = Reflect.get(globalThis, '$r');
+  Reflect.set(globalThis, '$r', noop);
+  t.after(() => {
+    if (resource === undefined) Reflect.deleteProperty(globalThis, '$r');
+    else Reflect.set(globalThis, '$r', resource);
+    Reflect.deleteProperty(platform.map, 'rectifyCoordinate');
+    Reflect.deleteProperty(platform.map, 'newLatLng');
+    Reflect.deleteProperty(mapCommon, 'CoordinateType');
+  });
+
+  const layer = scene.startRoute(noop);
+  const point = (longitude: number) => ({ latitude: 31.5, longitude });
+  const route = { segments: [[point(121.51), point(121.512)], [point(121.52), point(121.522)]], meters: 400, seconds: 0 };
+  const states: string[] = [];
+  const time = Date.now();
+  await layer.draw(route, 1);
+  const planned = overlays.map(line => line.color);
+  scene.active(true);
+  await scene.startGuidance(route, (info: { state: string }) => states.push(info.state));
+  const progress = overlays.at(-1)!;
+  await scene.showPoint({ ...point(121.501), time, accuracy: 5 }, false);
+  assert.equal(states.at(-1), '沿线行进');
+  assert.equal(progress.visible, true);
+  assert.ok(Math.abs(progress.points.at(-1)!.longitude - 121.511) < 1e-7);
+  assert.ok(Math.abs(position.target.longitude - 121.511) < 1e-7);
+  t.mock.timers.tick(10010);
+  assert.equal(states.at(-1), '等待定位');
+  await scene.showPoint({ ...point(121.511), time: time + 1000, accuracy: 5 }, false);
+  assert.equal(states.at(-1), '沿线行进');
+  assert.deepEqual(progress.points[0], route.segments[1][0]);
+  assert.ok(overlays.some((line, i) => i < planned.length && line.color !== planned[i]));
+  const late = scene.showPoint({ ...point(121.512), time: time + 1500, accuracy: 5 }, false);
+  scene.endGuidance();
+  await late;
+  t.mock.timers.tick(20000);
+  assert.deepEqual(states, ['沿线行进', '等待定位', '沿线行进']);
+  assert.deepEqual(position, homeView);
+  assert.ok(progress.removed);
+  assert.deepEqual(overlays.filter(line => !line.removed).map(line => line.color), planned);
+  assert.equal(save.mock.callCount(), 0);
+});

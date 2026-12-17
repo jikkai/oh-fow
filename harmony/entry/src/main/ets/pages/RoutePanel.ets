@@ -1,7 +1,9 @@
 import type { IPoint } from '../core/Fog';
 import type { IRoute, RouteDraft, RouteMode } from '../core/Route';
+import type { IGuidance } from '../core/RouteGuidance';
 import type { MapScene } from '../services/MapScene';
 import type { RouteLayer } from '../services/RouteLayer';
+import { routeLength, routeTime } from '../core/RouteGuidance';
 import { showNotice } from './Feedback';
 
 @Component
@@ -10,6 +12,13 @@ export struct RoutePanel {
   @Require draft?: RouteDraft;
   @Require close: () => void = () => {};
   @Require output: (merge: boolean, data: () => Promise<Uint8Array>) => void = () => {};
+  @Require guide: (route: IRoute) => void = () => {};
+  @Require record: () => void = () => {};
+  @Require follow: () => void = () => {};
+  @Prop guidance?: IGuidance = undefined;
+  @Prop following: boolean = false;
+  @Prop running: boolean = false;
+  @Prop paused: boolean = false;
   @Prop busy: boolean = false;
   @StorageLink('statusBarHeight') top: number = 0;
   @StorageLink('safeLeft') left: number = 0;
@@ -27,7 +36,7 @@ export struct RoutePanel {
 
   aboutToAppear(): void {
     this.layer = this.scene!.startRoute((point: IPoint) => {
-      if (this.busy) return;
+      if (this.busy || this.guidance || this.layer?.guiding) return;
       try {
         this.draft!.add(point);
         this.update();
@@ -72,11 +81,8 @@ export struct RoutePanel {
     await layer.draw(route, this.getUIContext().vp2px(1));
     if (current !== this.request) return;
     this.route = route;
-    const length = route.meters < 1000 ? Math.round(route.meters) + ' m' : (route.meters / 1000).toFixed(2) + ' km';
-    const minutes = Math.ceil(route.seconds / 60);
-    const time = minutes >= 60 ? Math.floor(minutes / 60) + ' 小时' + (minutes % 60 ? ' ' + minutes % 60 + ' 分' : '') :
-      minutes + ' 分钟';
-    this.summary = length + (minutes ? ' · ' + time : '') + ' · ' + this.count + ' 点';
+    const time = routeTime(route.seconds);
+    this.summary = routeLength(route.meters) + (time ? ' · ' + time : '') + ' · ' + this.count + ' 点';
     this.working = false;
   }
 
@@ -119,48 +125,104 @@ export struct RoutePanel {
     .enabled(enabled()).onClick(click)
   }
 
+  @Builder
+  private action(title: string, primary: boolean, click: () => void) {
+    Button({ type: ButtonType.Capsule }) {
+      Text(title).fontWeight(FontWeight.Medium).maxLines(1).minFontSize(12).maxFontSize(15)
+        .fontColor(primary ? Color.White : $r('app.color.blue'))
+    }.layoutWeight(1).height(44).backgroundColor(primary ? '#0061D9' : $r('app.color.soft'))
+    .accessibilityText(title).onClick(click)
+  }
+
+  @Builder
+  private overview() {
+    this.tool($r('sys.symbol.arrow_up_left_and_arrow_down_right'), '全览路线', () => !!this.summary, () => {
+      if (!this.route) return;
+      try {
+        this.scene!.track(false);
+        const margin = this.getUIContext().vp2px(28);
+        this.layer!.overview(this.route, this.draft!.points, {
+          left: margin + this.left, right: margin + this.right, top: margin + this.top, bottom: margin + this.panelHeight
+        });
+      } catch {
+        this.notice('无法显示路线全览，请手动缩放。');
+      }
+    })
+  }
+
+  private progressText(info: IGuidance): string {
+    if (info.state === '已到达') return '全程 ' + routeLength(this.route!.meters);
+    const time = routeTime(info.seconds);
+    return '剩余 ' + routeLength(info.meters) + (time ? ' · 约 ' + time : '');
+  }
+
+  @Builder
+  private navigation() {
+    Row({ space: 4 }) {
+      Column({ space: 3 }) {
+        Text(this.guidance!.state === '沿线行进' ? this.guidance!.cue :
+          this.guidance!.state + (this.guidance!.cue ? ' · ' + this.guidance!.cue : ''))
+          .minFontSize(14).maxFontSize(20).maxLines(1).fontWeight(FontWeight.Bold)
+          .fontColor(this.guidance!.state === '偏离路线' ? $r('app.color.warning') : $r('app.color.ink'))
+        Text(this.progressText(this.guidance!)).minFontSize(11).maxFontSize(14).maxLines(1)
+          .fontColor($r('app.color.muted'))
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      this.overview()
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph(this.following ? $r('sys.symbol.location_north_up_right_fill') : $r('sys.symbol.location_north_up_right'))
+          .fontSize(20).fontColor([$r('app.color.blue')])
+      }.width(40).height(40).backgroundColor($r('app.color.soft')).accessibilityText('回到当前位置')
+        .onClick(() => this.follow())
+    }.height(52).width('100%')
+    Progress({ value: this.guidance!.fraction * 100, total: 100, type: ProgressType.Linear })
+      .width('100%').height(4).style({ strokeWidth: 4 }).color($r('app.color.blue')).backgroundColor($r('app.color.separator'))
+    Row({ space: 10 }) {
+      Button(this.running ? (this.paused ? '记录已暂停' : '停止记录') : '记录探索')
+        .height(44).layoutWeight(1).fontSize(15).fontColor(this.running ? $r('app.color.red') : $r('app.color.blue'))
+        .backgroundColor($r('app.color.canvas')).onClick(() => this.record())
+      this.action('结束导航', true, () => this.close())
+    }.width('100%')
+  }
+
+  @Builder
+  private planner() {
+    Row() {
+      if (this.failed) {
+        Button('重新规划').height(36).fontSize(14).fontColor($r('app.color.blue')).backgroundColor($r('app.color.soft'))
+          .onClick(() => this.update())
+        Blank()
+      } else {
+        Text(this.working ? '正在规划…' : this.summary || (this.count ? '点地图选择终点' : '点地图选择起点'))
+          .fontWeight(FontWeight.Bold).minFontSize(12).maxFontSize(16).maxLines(1)
+          .fontColor($r('app.color.ink')).layoutWeight(1)
+      }
+      this.overview()
+      this.tool($r('sys.symbol.undo'), '撤销上一个点', () => this.count > 0, () => {
+        this.draft!.undo();
+        this.update();
+      })
+      this.tool($r('sys.symbol.trash'), '清空路线', () => this.count > 0, () => this.clear())
+      this.tool($r('sys.symbol.xmark'), '退出规划', () => true, () => this.close())
+    }.width('100%').height(40)
+    Row({ space: 2 }) {
+      this.travel('步行', $r('sys.symbol.figure_walk'))
+      this.travel('骑行', $r('sys.symbol.bicycle'))
+      this.travel('驾车', $r('sys.symbol.car_fill'))
+    }.width('100%').padding(3).borderRadius(14).backgroundColor($r('app.color.canvas'))
+    Row({ space: 8 }) {
+      this.action('导出 GPX', false, () => this.save(false))
+      this.action('导入探索', false, () => this.save(true))
+      this.action('沿线导航', true, () => { if (this.route) this.guide(this.route); })
+    }.width('100%').enabled(!!this.summary)
+  }
+
   build() {
     Column({ space: 8 }) {
-      Row() {
-        if (this.failed) {
-          Button('重新规划').height(36).fontSize(14).fontColor($r('app.color.blue')).backgroundColor($r('app.color.soft'))
-            .onClick(() => this.update())
-          Blank()
-        } else {
-          Text(this.working ? '正在规划…' : this.summary || (this.count ? '点地图选择终点' : '点地图选择起点'))
-            .fontWeight(FontWeight.Bold).minFontSize(12).maxFontSize(16).maxLines(1)
-            .fontColor($r('app.color.ink')).layoutWeight(1)
-        }
-        this.tool($r('sys.symbol.arrow_up_left_and_arrow_down_right'), '全览路线', () => !!this.summary, () => {
-          if (!this.route) return;
-          try {
-            const margin = this.getUIContext().vp2px(28);
-            this.layer!.overview(this.route, this.draft!.points, {
-              left: margin + this.left, right: margin + this.right, top: margin + this.top, bottom: margin + this.panelHeight
-            });
-          } catch {
-            this.notice('无法显示路线全览，请手动缩放。');
-          }
-        })
-        this.tool($r('sys.symbol.undo'), '撤销上一个点', () => this.count > 0, () => {
-          this.draft!.undo();
-          this.update();
-        })
-        this.tool($r('sys.symbol.trash'), '清空路线', () => this.count > 0, () => this.clear())
-        this.tool($r('sys.symbol.xmark'), '退出规划', () => true, () => this.close())
-      }.width('100%').height(40)
-      Row({ space: 2 }) {
-        this.travel('步行', $r('sys.symbol.figure_walk'))
-        this.travel('骑行', $r('sys.symbol.bicycle'))
-        this.travel('驾车', $r('sys.symbol.car_fill'))
-        this.travel('直线', $r('sys.symbol.line_diagonal'))
-      }.width('100%').padding(3).borderRadius(14).backgroundColor($r('app.color.canvas'))
-      Row({ space: 10 }) {
-        Button('导出 GPX').layoutWeight(1).height(44).fontSize(15).fontColor($r('app.color.blue'))
-          .backgroundColor($r('app.color.soft')).onClick(() => this.save(false))
-        Button('导入探索').layoutWeight(1).height(44).fontSize(15).fontColor(Color.White)
-          .backgroundColor('#0061D9').onClick(() => this.save(true))
-      }.width('100%').enabled(!!this.summary)
+      if (this.guidance) {
+        this.navigation()
+      } else {
+        this.planner()
+      }
     }.width('100%').enabled(!this.busy).backgroundColor($r('app.color.surface'))
     .borderRadius({ topLeft: 18, topRight: 18 })
     .padding({ left: this.getUIContext().px2vp(this.left) + 16, right: this.getUIContext().px2vp(this.right) + 16,

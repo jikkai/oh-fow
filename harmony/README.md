@@ -79,9 +79,12 @@ Tap **Database** in the bottom-left summary popover, or **Switch Database** at t
 
 When not recording, open **Actions → Plan Route** and tap the map sequentially to pick start and end points. Continuing to tap turns the previous destination into a waypoint. You can undo the last point, clear the route, or tap the double-arrow button to frame the full route.
 
-- **Walk**, **Cycle**, and **Drive** send the selected points to [Huawei Map Kit route planning](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/map-navi-api/) to calculate segments in sequence. **Straight Line** connects adjacent points directly. If online routing fails, you can retry or adjust your points.
+- **Walk**, **Cycle**, and **Drive** send the selected points to [Huawei Map Kit route planning](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/map-navi-api/) to calculate each leg in sequence. If routing fails, retry, adjust your points, or choose another travel mode.
 - **Export GPX** saves the route as a GPX 1.1 track in WGS84 coordinates without modifying exploration data; you can keep editing or import it later.
-- **Import to Exploration** previews the gained area and merged level using the same GPX data. Returning lets you continue planning; tapping **Confirm Merge** writes newly explored cells and creates a pre-import snapshot if existing data is present. Export GPX first if you want to retain the original route.
+- **Import to Exploration** previews the gained area and resulting level from the GPX data. Go back to continue planning, or tap **Confirm Merge** to add the new cells. If the database already contains exploration data, OH FOW takes a snapshot before merging. Export GPX first to keep the route.
+- **Follow Route** tracks your position in the foreground and shows the next turn, remaining distance, and time left based on the planned duration. Completed sections turn gray. After panning or viewing the full route, tap the location arrow to resume following.
+- Before joining the route or after going off course, the app shows the distance and approximate direction to the route. Turn cues are estimated from the route geometry. Guidance pauses when the position is unreliable. Voice prompts, lane guidance, and automatic rerouting are unavailable.
+- Guidance starts with recording off. Tap **Record Exploration** and confirm to clear fog along your actual path. You can stop recording while continuing guidance. Ending guidance or pressing Back returns to the original plan. If recording is active, the app asks you to confirm stopping and saving it first.
 
 ## Drawing Routes
 

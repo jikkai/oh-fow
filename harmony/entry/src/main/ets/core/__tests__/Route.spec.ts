@@ -33,16 +33,18 @@ test('adding and undoing stops retains earlier road geometry and never counts a 
   assert.equal(await draft.plan(provider), undefined);
 });
 
-test('a missing route must be retried or explicitly switched to straight lines', async () => {
+test('an unavailable route keeps the stops for retry with a different travel mode', async () => {
   const draft = new RouteDraft();
   draft.add(start);
   draft.add(end);
   const unavailable = async (): Promise<IRoute> => { throw new Error('unavailable'); };
   await assert.rejects(draft.plan(unavailable), /unavailable/);
-  draft.select('直线');
-  const route = await draft.plan(unavailable);
-  assert.deepEqual(route?.segments, [[start, end]]);
-  assert.ok(route && route.meters > 760 && route.meters < 780 && route.seconds === 0);
+  draft.select('骑行');
+  const route = await draft.plan(async (mode, from, to) => {
+    assert.equal(mode, '骑行');
+    return { segments: [[from, via, to]], meters: 875, seconds: 185 };
+  });
+  assert.deepEqual(route, { segments: [[start, via, end]], meters: 875, seconds: 185 });
 });
 
 test('an old route arriving after undo cannot replace the new destination', async () => {
