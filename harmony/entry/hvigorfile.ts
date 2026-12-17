@@ -28,9 +28,7 @@ hvigor.nodesEvaluated(() => {
         const manifest = Json5Reader.getJson5Obj(join(pkg.packagePath, 'oh-package.json5'));
         const text = files.map(file => readFileSync(join(pkg.packagePath, file), 'utf8').trim()).join('\n\n');
         const license = typeof manifest.license === 'string' ? manifest.license : '';
-        // sax also includes the MIT notice for String.fromCodePoint in its ISC license file.
-        const includesMit = pkg.name === 'sax' && license === 'ISC' && /terms of MIT\s+License/i.test(text);
-        notices.push({ name: pkg.name, version: pkg.version, license: includesMit ? 'ISC · MIT' : license, text });
+        notices.push({ name: pkg.name, version: pkg.version, license, text });
       }
       const output = join(raw, 'third-party-licenses.json');
       const text = JSON.stringify(notices) + '\n';

@@ -2,9 +2,9 @@
   "name": "entry",
   "version": "1.0.0",
   "dependencies": {
-    "fflate": "0.8.2",
-    "js-md5": "0.8.3",
-    "sax": "1.4.1",
+    "fflate": "file:../node_modules/fflate",
+    "js-md5": "file:../node_modules/js-md5",
+    "sax": "file:../node_modules/sax",
     "libmist.so": "file:./src/main/cpp/types/libmist"
   }
 }

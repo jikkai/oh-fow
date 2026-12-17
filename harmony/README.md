@@ -149,7 +149,7 @@ Whenever a valid fix adds new exploration cells, modified 64 × 64 bitmap blocks
 
 ## Development
 
-Run all commands below from `harmony/`. Open this directory in DevEco Studio to load the project.
+Run all commands below from `harmony/`. Run `npm ci` before opening this directory in DevEco Studio for the first time and after dependency updates. Host tests and device builds use the same versions of fflate, js-md5, and sax from `package-lock.json`. The npm postinstall script creates their local OHPM manifests. If install scripts are disabled, run `node scripts/prepare-ohpm.mjs` before syncing in DevEco Studio. The command-line build runs that step automatically.
 
 ### Host Tests
 

@@ -2,7 +2,7 @@
 
 OH FOW is an open-source, Fog of World-like personal exploration map app. Once you start recording, the areas you travel through are gradually revealed on the map. Revisiting the same location does not double-count your explored area. You can also import GPX tracks or manually draw and erase explored paths.
 
-A [HarmonyOS client for phones and tablets](harmony/README.md) is currently available. Open `harmony/` in DevEco Studio.
+A [HarmonyOS client for phones and tablets](harmony/README.md) is currently available. Run `npm ci` in `harmony/` before opening it in DevEco Studio.
 
 ## Data and Migration
 
