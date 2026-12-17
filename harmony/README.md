@@ -171,7 +171,7 @@ npm run build
 
 The default installation path is `/Applications/DevEco-Studio.app/Contents`. Set `DEVECO_STUDIO_HOME` to the corresponding `Contents` directory for a custom location, or set `DEVECO_SDK_HOME` for a separate SDK path. The first build requires internet access to install OHPM dependencies.
 
-Without local configuration, the default bundle name is `me.jikkai.ohfow`, producing `entry/build/default/outputs/default/entry-default-unsigned.hap`. This package verifies compilation and packaging without online map services configured.
+Without local configuration, the default bundle name is `me.asaki.ohfow`, producing `entry/build/default/outputs/default/entry-default-unsigned.hap`. This package verifies compilation and packaging without online map services configured.
 
 ### Map Kit and Device Signing
 
