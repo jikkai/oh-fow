@@ -8,7 +8,7 @@ import { flatten, keyAt, WORLD } from '../../core/Fog';
 import { Localizer } from '../../core/Localizer';
 import { database, Storage } from './sqlite';
 
-const mapCommon = { DayNightMode: { DAY: 0, NIGHT: 1 }, MapType: { STANDARD: 1, SATELLITE: 2 } };
+const mapCommon = { DayNightMode: { DAY: 0, NIGHT: 1 }, MapType: { STANDARD: 0, HYBRID: 4 } };
 const platform = {
   mapCommon, map: {}, navi: {}, display: {}, sensor: {}, taskpool: {}, hilog: { warn(..._args: unknown[]) {} },
   util: { Base64Helper: class {} }, renderTile() { throw new Error('Projection not ready'); }
@@ -221,6 +221,57 @@ test('a comparison has an independent camera and phase changes leave the viewed 
   assert.deepEqual(writes, []);
 });
 
+interface IStyleRule {
+  mapFeature: string;
+  options?: string;
+  visibility?: boolean;
+  paint?: { weight?: number; color?: string };
+}
+
+test('a hybrid cold start reapplies the latest layer choices after the SDK loads its own labels', async t => {
+  const store = database();
+  const storage = await Storage.open({ store });
+  storage.save('satellite', '1');
+  storage.save('traffic', '1');
+  storage.save('roadNames', '0');
+  const noop = () => {};
+  const scene = new MapScene({}, storage, 80, false, 'zh-CN', noop, noop, noop, noop);
+  t.after(() => { scene.destroy(); store.db.close(); });
+  const events = new Map<string, () => void>();
+  let traffic = false;
+  let labels = true;
+  let rail = false;
+  assert.equal(scene.options.mapType, mapCommon.MapType.HYBRID);
+  scene.ready(null, {
+    setLogoPadding: noop, setBuildingEnabled: noop, getEventManager: () => ({
+      on: (name: string, action: () => void) => events.set(name, action)
+    }),
+    isTrafficEnabled: () => traffic, setTrafficEnabled(value: boolean) { traffic = value; },
+    async setCustomMapStyle(options: { styleContent: string }) {
+      const rules: IStyleRule[] = JSON.parse(options.styleContent);
+      labels = rules.find(rule => rule.mapFeature === 'road' && rule.options === 'labels.text.fill')?.visibility ?? true;
+      rail = rules.find(rule => rule.mapFeature === 'transit')?.visibility ?? false;
+    }
+  });
+  storage.save('transit', '1');
+  scene.setDetails();
+  // The native renderer loads its default style after the controller is ready.
+  labels = true;
+  rail = false;
+  traffic = false;
+  events.get('mapLoad')!();
+  assert.deepEqual({ labels, rail, traffic }, { labels: false, rail: true, traffic: true });
+  scene.setTraffic(false);
+  assert.equal(storage.value('traffic'), '0');
+  storage.save('roadNames', '1');
+  scene.setDetails();
+  assert.deepEqual({ labels, rail, traffic }, { labels: true, rail: true, traffic: false });
+  storage.save('transit', '0');
+  scene.setDetails();
+  scene.setTraffic(true);
+  assert.deepEqual({ labels, rail, traffic }, { labels: true, rail: false, traffic: true });
+});
+
 test('appearance switches recolor the standard map without losing layers or changing satellite imagery', t => {
   const prefs = new Map([['traffic', '1'], ['transit', '1'], ['roadNames', '0']]);
   const store = { blocks: new Map(), value: (name: string) => prefs.get(name), save: (name: string, v: string) => prefs.set(name, v) };
@@ -234,7 +285,7 @@ test('appearance switches recolor the standard map without losing layers or chan
   scene.ready(null, {
     setLogoPadding: noop, setBuildingEnabled: noop, getEventManager: () => ({ on: noop }),
     getDayNightMode: () => mode, setDayNightMode(value: number) { mode = value; traffic = false; },
-    getMapType: () => type, setMapType(value: number) { type = value; },
+    getMapType: () => type, setMapType(value: number) { type = value; traffic = false; },
     isTrafficEnabled: () => traffic, setTrafficEnabled(value: boolean) { traffic = value; },
     async setCustomMapStyle(options: { styleContent: string }) { styles.push(options.styleContent); }
   });
@@ -244,22 +295,19 @@ test('appearance switches recolor the standard map without losing layers or chan
   assert.equal(mode, mapCommon.DayNightMode.DAY);
   assert.equal(traffic, true);
   assert.notEqual(styles.at(-1), styles[0]);
+  const rules = (): IStyleRule[] => JSON.parse(styles.at(-1)!);
   scene.setSatellite(true);
-  const count = styles.length;
+  const hybrid = rules();
+  assert.ok(hybrid.some(rule => rule.mapFeature === 'road' && rule.options === 'labels.text.fill' && !rule.visibility));
+  assert.ok(hybrid.some(rule => rule.mapFeature === 'transit' && rule.visibility));
+  assert.ok(!hybrid.some(rule => rule.mapFeature === 'landcover' || rule.mapFeature === 'water'));
   scene.setDark(true);
-  assert.equal(type, mapCommon.MapType.SATELLITE);
-  assert.equal(traffic, false);
-  assert.equal(styles.length, count);
+  assert.equal(type, mapCommon.MapType.HYBRID);
+  assert.equal(traffic, true);
+  assert.deepEqual(rules(), hybrid);
   scene.setSatellite(false);
   assert.equal(mode, mapCommon.DayNightMode.NIGHT);
   assert.equal(traffic, true);
-  interface IStyleRule {
-    mapFeature: string;
-    options?: string;
-    visibility?: boolean;
-    paint?: { weight?: number; color?: string };
-  }
-  const rules = (): IStyleRule[] => JSON.parse(styles.at(-1)!);
   const enabled = rules();
   assert.ok(enabled.some(rule => rule.mapFeature === 'transit' && rule.visibility));
   const roads = enabled.filter(rule => rule.mapFeature === 'road' || rule.mapFeature.startsWith('road.'));

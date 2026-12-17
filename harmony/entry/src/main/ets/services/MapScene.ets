@@ -99,7 +99,7 @@ export class MapScene {
     const view = comparison ? changeView(comparison, '全部') : undefined;
     this.options = {
       language: mapLanguage(locale),
-      mapType: store.value('satellite') === '1' ? mapCommon.MapType.SATELLITE : mapCommon.MapType.STANDARD,
+      mapType: store.value('satellite') === '1' ? mapCommon.MapType.HYBRID : mapCommon.MapType.STANDARD,
       dayNightMode: dark ? mapCommon.DayNightMode.NIGHT : mapCommon.DayNightMode.DAY,
       position: view ? { target: view.target, zoom: view.zoom } : this.initialCamera(),
       scrollGesturesEnabled: true, zoomGesturesEnabled: true,
@@ -209,11 +209,17 @@ export class MapScene {
     controller.setBuildingEnabled(false);
     this.restoreLayers();
     const events = controller.getEventManager();
+    // Hybrid tiles can replace the initial label style when the first frame loads.
+    let reapplyHybrid = this.satellite;
     events.on('mapLoad', () => {
-      if (this.closed) return;
+      if (this.closed || this.controller !== controller) return;
       clearTimeout(this.timeout);
       this.fog?.move();
       this.update('');
+      if (reapplyHybrid) {
+        reapplyHybrid = false;
+        if (this.satellite) this.restoreLayers();
+      }
       if (this.comparison) this.fitChanges();
     });
     events.on('mapClick', (point: mapCommon.LatLng) => {
@@ -242,7 +248,7 @@ export class MapScene {
   };
 
   get satellite(): boolean {
-    return this.options.mapType === mapCommon.MapType.SATELLITE;
+    return this.options.mapType === mapCommon.MapType.HYBRID;
   }
 
   setLanguage(locale: Locale): void {
@@ -268,14 +274,15 @@ export class MapScene {
     if (!controller) throw new Error('地图尚未就绪。');
     if (this.satellite === enabled) return;
     const previous = controller.getMapType();
-    const next = enabled ? mapCommon.MapType.SATELLITE : mapCommon.MapType.STANDARD;
+    const next = enabled ? mapCommon.MapType.HYBRID : mapCommon.MapType.STANDARD;
     // Change only the base tiles. Keep the camera, fog overlay and location markers attached.
-    controller.setMapType(next);
     try {
+      controller.setMapType(next);
       if (controller.getMapType() !== next) throw new Error('底图不可用。');
       this.store.save('satellite', enabled ? '1' : '0');
     } catch (error) {
-      controller.setMapType(previous);
+      if (controller.getMapType() !== previous) controller.setMapType(previous);
+      this.restoreLayers();
       throw error as Error;
     }
     this.options.mapType = next;
@@ -288,7 +295,7 @@ export class MapScene {
 
   setTraffic(enabled: boolean): void {
     const controller = this.controller;
-    if (!controller || this.satellite) throw new Error('实时路况仅适用于标准地图。');
+    if (!controller) throw new Error('地图尚未就绪。');
     const previous = controller.isTrafficEnabled();
     if (enabled === previous) return;
     try {
@@ -309,8 +316,7 @@ export class MapScene {
       } catch { this.update('无法切换底图外观。'); }
     }
     this.setDetails();
-    // Map Kit can report traffic as enabled on satellite imagery without drawing it.
-    const enabled = !this.satellite && this.store.value('traffic') === '1';
+    const enabled = this.store.value('traffic') === '1';
     try {
       if (this.traffic !== enabled) this.controller?.setTrafficEnabled(enabled);
       if (this.traffic !== enabled) this.update('路况暂不可用。');
@@ -320,23 +326,23 @@ export class MapScene {
   }
 
   setDetails(): void {
-    if (this.satellite) return;
     const roads = this.store.value('roadNames') === '1';
     const transit = this.store.value('transit') === '1';
     // On device the individual subway/railway selectors leave widths unchanged.
     // Widen only transit fills so Map Kit retains line colors and railway dashes.
-    const railWidth = transit ? '{ "mapFeature": "transit", "options": "geometry.fill", "paint": { "weight": 2 } },' : '';
+    const railWidth = transit ? ',{ "mapFeature": "transit", "options": "geometry.fill", "paint": { "weight": 2 } }' : '';
     const night = this.options.dayNightMode === mapCommon.DayNightMode.NIGHT;
     const land = night ? '#314359' : '#E2EAF2';
     const water = night ? '#154778' : '#73B6E9';
-    this.controller?.setCustomMapStyle({ styleContent: `[
-      { "mapFeature": "poi", "visibility": false },
-      { "mapFeature": "road", "options": "labels.text.fill", "visibility": ${roads} },
-      { "mapFeature": "transit", "visibility": ${transit} },${railWidth}
+    const background = this.satellite ? '' : `,
       { "mapFeature": "landcover", "options": "geometry.fill", "paint": { "color": "${land}" } },
       { "mapFeature": "landcover", "options": "labels.text.fill", "visibility": false },
       { "mapFeature": "landcover.natural", "options": "geometry.fill", "paint": { "color": "${land}" } },
-      { "mapFeature": "water", "options": "geometry.fill", "paint": { "color": "${water}" } }
+      { "mapFeature": "water", "options": "geometry.fill", "paint": { "color": "${water}" } }`;
+    this.controller?.setCustomMapStyle({ styleContent: `[
+      { "mapFeature": "poi", "visibility": false },
+      { "mapFeature": "road", "options": "labels.text.fill", "visibility": ${roads} },
+      { "mapFeature": "transit", "visibility": ${transit} }${railWidth}${background}
     ]` }).catch(() => this.update('底图样式暂不可用'));
   }
 

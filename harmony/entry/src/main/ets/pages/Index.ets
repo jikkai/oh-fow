@@ -829,13 +829,8 @@ struct Index {
   private sample(label: string, white: boolean, heavy: boolean) {
     Column({ space: 5 }) {
       Stack() {
-        Stack({ alignContent: Alignment.TopEnd }) {
-          FogSample({ white, heavy, pathWidth: this.style.width, dark: this.dark() })
-          if (this.matches(white, heavy)) {
-            SymbolGlyph($r('sys.symbol.checkmark')).fontSize(12).fontWeight(FontWeight.Bold).fontColor([Color.White])
-              .width(18).height(18).borderRadius(9).backgroundColor('#0061D9').margin(4)
-          }
-        }.width('100%').height(68).borderRadius(12).clip(true).border({ width: 1, color: '#1A456183' })
+        FogSample({ white, heavy, pathWidth: this.style.width, dark: this.dark() })
+          .width('100%').height(68).borderRadius(12).clip(true).border({ width: 1, color: '#1A456183' })
       }.padding(2).width('100%')
       .border({ width: 2, radius: 16, color: this.matches(white, heavy) ? $r('app.color.blue') : Color.Transparent })
       Text(label).width('100%').height(24).textAlign(TextAlign.Center).maxLines(1).minFontSize(10).maxFontSize(14)
@@ -886,7 +881,7 @@ struct Index {
   }
 
   private changeLayer(key: MapLayer, enabled: boolean): void {
-    if (!this.scene || !this.mapReady || this.satellite) return;
+    if (!this.scene || !this.mapReady) return;
     if (key === 'traffic') {
       try {
         this.scene.setTraffic(enabled);
@@ -916,12 +911,12 @@ struct Index {
           .fontColor($r('app.color.ink')).layoutWeight(1)
       }.layoutWeight(1).height('100%').accessibilityLevel('no-hide-descendants')
       .onClick(() => this.changeLayer(key, !selected()))
-      Toggle({ type: ToggleType.Switch, isOn: !this.satellite && selected() }).selectedColor('#0061D9')
-        .accessibilityText(label).accessibilityDescription(this.satellite ? this.l10n.t('仅标准地图可用') : '')
+      Toggle({ type: ToggleType.Switch, isOn: selected() }).selectedColor('#0061D9')
+        .accessibilityText(label)
         .onChange((enabled: boolean) => {
           if (enabled !== selected()) this.changeLayer(key, enabled);
         })
-    }.height(44).width('100%').enabled(this.mapReady && !this.satellite).opacity(this.satellite ? 0.42 : 1)
+    }.height(44).width('100%').enabled(this.mapReady)
   }
 
   @Builder
