@@ -95,3 +95,13 @@ export function signalStrength(sky: ISky): string {
 export function visibleInSky(satellite: ISatellite): boolean {
   return satellite.elevation >= 0 && satellite.elevation <= 90 && satellite.azimuth >= 0 && satellite.azimuth <= 360;
 }
+
+export function skyProfile(satellite: ISatellite, width: number, height: number): ISkyPosition | undefined {
+  if (!visibleInSky(satellite)) return undefined;
+  return { x: satellite.azimuth / 360 * width, y: (90 - satellite.elevation) / 90 * height };
+}
+
+export interface ISkyPosition {
+  x: number;
+  y: number;
+}

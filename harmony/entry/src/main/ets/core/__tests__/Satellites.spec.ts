@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { constellations, satelliteCount, satelliteReport, signalStrength, visibleInSky } from '../Satellites';
+import { constellations, satelliteCount, satelliteReport, signalStrength, skyProfile, visibleInSky } from '../Satellites';
 
 const frame = {
   satellitesNumber: 4, satelliteIds: [1, 1, 2, 3], satelliteConstellation: [1, 5, 5, 1],
@@ -36,4 +36,13 @@ test('constellation counts and signal readings follow each report, even with ove
   assert.equal(constellations(next).find(group => group.name === '北斗')?.satellites[0].used, false);
   assert.equal(signalStrength(next), '48 dB-Hz');
   assert.ok(constellations(satelliteReport(frame, 3000)).every(group => group.used === undefined));
+});
+
+test('the satellite profile maps north through east to north, keeping the horizon below the zenith', () => {
+  const [north, zenith, invalid] = satelliteReport(frame, 0).satellites;
+  assert.deepEqual(skyProfile(north, 320, 100), { x: 320, y: 100 });
+  assert.deepEqual(skyProfile(zenith, 320, 100), { x: 240, y: 0 });
+  assert.deepEqual(skyProfile({ ...north, azimuth: 90, elevation: 45 }, 320, 100), { x: 80, y: 50 });
+  assert.equal(skyProfile(invalid, 320, 100), undefined);
+  assert.equal(skyProfile({ ...north, azimuth: NaN }, 320, 100), undefined);
 });

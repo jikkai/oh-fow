@@ -1,5 +1,5 @@
 @Component
-export struct SnapshotHeading {
+export struct SheetHeading {
   @Require @Prop title: string = '';
   @Prop detail: string = '';
   close: () => void = () => {};

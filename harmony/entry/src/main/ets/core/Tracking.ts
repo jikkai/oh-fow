@@ -35,47 +35,49 @@ export function motionReadings(fix: IFix): IMotionReading[] {
   return readings;
 }
 
-export interface ILocationSignal {
+export interface IProviderFix {
   source: string;
-  level: number;
-  quality: string;
-  satellitePrecision: string;
-  otherPrecision: string;
+  precision: string;
+  point: IFix;
 }
 
-// Always present the error with its provider. Never borrow a network fix
-// for the satellite-only indicator, even if the sky still has a signal.
+export interface ILocationSignal {
+  level: number;
+  quality: string;
+  satellite?: IProviderFix;
+  network?: IProviderFix;
+  other?: IProviderFix;
+}
+
+// A position and all its readings belong to the same provider.
 export function dockAccuracy(signal: ILocationSignal, satelliteOnly: boolean): string {
-  const precision = signal.satellitePrecision || (satelliteOnly ? '' : signal.otherPrecision);
-  if (!precision) return '';
-  return (signal.source === '未知' ? '来源未知' : signal.source) + ' ±' + precision;
+  const fix = signal.satellite ?? (satelliteOnly ? undefined : signal.network ?? signal.other);
+  if (!fix) return '';
+  return (fix.source === '未知' ? '来源未知' : fix.source) + ' ±' + fix.precision;
 }
 
 export function locationSignal(point: IFix | undefined, now: number,
   mode: 'preview' | 'recording', satelliteOnly: boolean, sky?: ISky): ILocationSignal {
+  const signal: ILocationSignal = { level: 0, quality: satelliteOnly ? '等待卫星定位' : '等待定位' };
   // Preview fixes can arrive 20 s apart on stationary devices.
-  if (!point || !recent(point, now, mode === 'preview' ? 30000 : 10000)) {
-    return { source: '', level: 0, quality: satelliteOnly ? '等待卫星定位' : '等待定位',
-      satellitePrecision: '', otherPrecision: '' };
-  }
-  const source = point.source || '未知';
-  const precision = Math.ceil(point.accuracy) + ' m';
-  const satellite = source === '卫星' || source === 'RTK';
-  const satellitePrecision = satellite ? precision : '';
-  const otherPrecision = satellite ? '' : precision;
+  if (!point || !recent(point, now, mode === 'preview' ? 30000 : 10000)) return signal;
+  const fix: IProviderFix = { source: point.source || '未知', precision: Math.ceil(point.accuracy) + ' m', point };
+  if (fix.source === '卫星' || fix.source === 'RTK') signal.satellite = fix;
+  else if (fix.source === '网络') signal.network = fix;
+  else signal.other = fix;
   if (!satelliteOnly) {
     const level = point.accuracy <= 10 ? 4 : point.accuracy <= 20 ? 3 : point.accuracy <= 35 ? 2 : 1;
-    const quality = level === 4 ? '精度高' : level === 3 ? '精度良好' : level === 2 ? '精度一般' : '精度低';
-    return { source, level, quality, satellitePrecision, otherPrecision };
+    signal.level = level;
+    signal.quality = level === 4 ? '精度高' : level === 3 ? '精度良好' : level === 2 ? '精度一般' : '精度低';
+  } else if (signal.satellite) {
+    const strength = sky?.strongestMean;
+    if (!sky?.used || strength === undefined || !Number.isFinite(strength) || strength <= 0) {
+      signal.quality = '卫星信号未知';
+    } else {
+      const level = strength >= 30 ? 4 : strength >= 20 ? 3 : strength >= 15 ? 2 : 1;
+      signal.level = level;
+      signal.quality = level === 4 ? '信号强' : level === 3 ? '信号良好' : level === 2 ? '信号一般' : '信号弱';
+    }
   }
-  if (!satellite) {
-    return { source, level: 0, quality: '等待卫星定位', satellitePrecision, otherPrecision };
-  }
-  const strength = sky?.strongestMean;
-  if (!sky?.used || strength === undefined || !Number.isFinite(strength) || strength <= 0) {
-    return { source, level: 0, quality: '卫星信号未知', satellitePrecision, otherPrecision };
-  }
-  const level = strength >= 30 ? 4 : strength >= 20 ? 3 : strength >= 15 ? 2 : 1;
-  const quality = level === 4 ? '信号强' : level === 3 ? '信号良好' : level === 2 ? '信号一般' : '信号弱';
-  return { source, level, quality, satellitePrecision, otherPrecision };
+  return signal;
 }

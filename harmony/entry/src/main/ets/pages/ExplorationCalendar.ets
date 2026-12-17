@@ -9,7 +9,7 @@ import { calendarDate, monthOf, monthTitle, shotDate, shotTime, snapshotInfo, Ti
 import { Backup } from '../services/Backup';
 import { MapScene } from '../services/MapScene';
 import { ProgressNotice, showNotice } from './Feedback';
-import { SnapshotHeading } from './SnapshotHeading';
+import { SheetHeading } from './SheetHeading';
 
 type Endpoint = '基准' | '对照';
 
@@ -237,7 +237,7 @@ export struct ExplorationCalendar {
   @Builder
   private picker() {
     Column() {
-      SnapshotHeading({
+      SheetHeading({
         title: this.choices.length ? shotDate(this.time(this.choices[0]), true) : '选择月份',
         detail: !this.choices.length ? '' : this.editing ? '选择' + this.editing : this.choices.length + ' 份快照',
         close: () => { this.picking = false; }

@@ -121,28 +121,34 @@ test('previewing the signal updates the fix without starting a task or writing e
   assert.equal(requests.mock.callCount(), 0);
 });
 
-test('accuracy and the reported provider follow each preview fix independently of satellite data', t => {
+test('coordinates and motion follow the provider when preview switches between network, GNSS and unknown fixes', t => {
   const { recorder } = setup();
   t.after(() => recorder.release());
   const now = Date.now();
-  const point = { ...coordinate(10, 10), accuracy: 14, timeStamp: now };
+  const point = { ...coordinate(10, 10), accuracy: 14, timeStamp: now, speed: 0, altitude: 0 };
   recorder.watchMap(true);
   location.emit('locationChange', { ...point, sourceType: platform.geoLocationManager.LocationSourceType.NETWORK });
   assert.equal(recorder.lastPoint.source, '网络');
   const networkFix = locationSignal(recorder.lastPoint, now, 'preview', recorder.satelliteOnly);
-  assert.equal(networkFix.otherPrecision, '14 m');
-  assert.equal(networkFix.satellitePrecision, '');
-  location.emit('locationChange', { ...point, accuracy: 5, timeStamp: now + 1,
+  assert.equal(networkFix.network?.precision, '14 m');
+  assert.equal(networkFix.network?.point.longitude, point.longitude);
+  assert.equal(networkFix.network?.point.speed, 0);
+  assert.equal(networkFix.satellite, undefined);
+  location.emit('locationChange', { ...point, longitude: 45, speed: 6, direction: 86, altitude: 13, accuracy: 5, timeStamp: now + 1,
     sourceType: platform.geoLocationManager.LocationSourceType.GNSS });
   assert.equal(recorder.lastPoint.source, '卫星');
   const satelliteFix = locationSignal(recorder.lastPoint, now + 1, 'preview', recorder.satelliteOnly);
-  assert.equal(satelliteFix.satellitePrecision, '5 m');
-  assert.equal(satelliteFix.otherPrecision, '');
+  assert.equal(satelliteFix.satellite?.precision, '5 m');
+  assert.equal(satelliteFix.satellite?.point.longitude, 45);
+  assert.equal(satelliteFix.satellite?.point.course, 86);
+  assert.equal(satelliteFix.satellite?.point.altitude, 13);
+  assert.equal(satelliteFix.network, undefined);
   location.emit('locationChange', { ...point, timeStamp: now + 2 });
   assert.equal(recorder.lastPoint.source, undefined);
   const unknown = locationSignal(recorder.lastPoint, now + 2, 'preview', recorder.satelliteOnly);
-  assert.equal(unknown.otherPrecision, '14 m');
-  assert.equal(unknown.satellitePrecision, '');
+  assert.equal(unknown.other?.precision, '14 m');
+  assert.equal(unknown.satellite, undefined);
+  assert.equal(unknown.network, undefined);
 });
 
 test('the map gets live accuracy across recording transitions without duplicate subscriptions or preview writes', async t => {
@@ -152,7 +158,7 @@ test('the map gets live accuracy across recording transitions without duplicate 
   t.after(() => recorder.release());
   recorder.watchMap(true);
   fix(0, now);
-  assert.equal(locationSignal(recorder.lastPoint, now, 'preview', recorder.satelliteOnly).otherPrecision, '4 m');
+  assert.equal(locationSignal(recorder.lastPoint, now, 'preview', recorder.satelliteOnly).other?.precision, '4 m');
   assert.equal(store.area, 0);
 
   await recorder.start();
@@ -168,7 +174,7 @@ test('the map gets live accuracy across recording transitions without duplicate 
   now += 20000;
   fix(31, now);
   assert.equal(recorder.lastPoint.time, now);
-  assert.equal(locationSignal(recorder.lastPoint, now, 'preview', recorder.satelliteOnly).otherPrecision, '4 m');
+  assert.equal(locationSignal(recorder.lastPoint, now, 'preview', recorder.satelliteOnly).other?.precision, '4 m');
   assert.equal(store.area, recorded);
   recorder.watchMap(false);
   assert.equal(location.listenerCount('locationChange'), 0);

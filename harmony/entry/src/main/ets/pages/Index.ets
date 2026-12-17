@@ -5,7 +5,7 @@ import type { RingMode } from '../core/LevelProgress';
 import type { IStyle } from '../core/Mist';
 import type { ISky } from '../core/Satellites';
 import type { IHistorySelection } from '../core/Timeline';
-import type { IMotionReading } from '../core/Tracking';
+import type { IMotionReading, IProviderFix } from '../core/Tracking';
 import type { Movement, TrackMode } from '../core/Trail';
 import type { IWifiRule } from '../core/WifiRule';
 import type { IGap } from '../services/Recorder';
@@ -38,6 +38,7 @@ import { ExplorationMap } from './ExplorationMap';
 import { ProgressNotice, showNotice } from './Feedback';
 import { FogSample } from './FogSample';
 import { LevelRing } from './LevelRing';
+import { OpenSourceLicenses } from './OpenSourceLicenses';
 import { RecordButton } from './RecordButton';
 import { RoutePanel } from './RoutePanel';
 import { SatelliteChart } from './SatelliteChart';
@@ -47,6 +48,7 @@ import { Vault, VaultState, VAULT_PAGES } from './Vault';
 
 type MapPanel = '地图与迷雾' | '操作';
 type MapLayer = 'traffic' | 'transit' | 'roadNames';
+type Insight = '探索' | '定位';
 
 @Entry
 @Component
@@ -71,6 +73,7 @@ struct Index {
   private hiddenMarker = false;
   @State vault: VaultState = new VaultState();
   @State latestSnapshot: string = '';
+  @State insight: Insight = '探索';
   @State comparing: boolean = false;
   private historySelection?: IHistorySelection;
   @State ready: boolean = false;
@@ -79,18 +82,17 @@ struct Index {
   @State status: string = '';
   @State cameraWarning: boolean = false;
   @State dockPrecision: string = '';
-  @State satellitePrecision: string = '';
-  @State otherPrecision: string = '';
   @State signalQuality: string = '未定位';
-  @State signalSource: string = '';
   @State signalLevel: number = 0;
   @State trackMode: TrackMode = '自动';
   @State movement: Movement = '识别中';
   private skyMonitor = new SkyMonitor();
-  private inLocation = false;
+  private insightsVisible = false;
   @State sky?: ISky = undefined;
   @State skyStatus: string = '';
-  @State metrics?: IFix = undefined;
+  @State satelliteFix?: IProviderFix = undefined;
+  @State networkFix?: IProviderFix = undefined;
+  @State otherFix?: IProviderFix = undefined;
   @State lastFix: number = 0;
   @State fixInterval: string = '';
   @State systemPaused: boolean = false;
@@ -175,7 +177,7 @@ struct Index {
     this.timer = setInterval(() => {
       if (this.foreground && this.recorder?.running) this.elapsed = this.recorder.elapsed();
       // A stalled provider emits no callback to expire the last accuracy.
-      if (this.foreground && (this.inLocation || (this.mapVisible && !this.editing))) {
+      if (this.foreground && (this.insightsVisible || (this.mapVisible && !this.editing))) {
         const recorder = this.recorder;
         if (recorder && (recorder.enabled() !== this.locationOn ||
           recorder.precise() !== this.precise || recorder.allowed() !== this.allowed)) {
@@ -256,17 +258,10 @@ struct Index {
   }
 
   private watchSky(): void {
-    const active = this.foreground && (this.inLocation || (this.mapVisible && this.mapReady && !this.editing)) &&
+    const active = this.foreground && (this.insightsVisible || (this.mapVisible && this.mapReady && !this.editing)) &&
       this.locationOn && this.precise && (!this.recorder?.suspended || this.recorder.wifiPaused);
     this.skyMonitor.watch(active);
     if (!active) this.sky = undefined;
-  }
-
-  private locationVisible(visible: boolean): void {
-    this.inLocation = visible;
-    this.mapVisibility();
-    if (visible) this.sync();
-    else this.gaps = [];
   }
 
   private saveWifi(rule: IWifiRule): boolean {
@@ -298,7 +293,7 @@ struct Index {
     const active = onMap && available;
     // The dock needs live fixes and satellite reports even with the marker hidden.
     try {
-      recorder?.watchMap(active || (this.foreground && this.inLocation && available));
+      recorder?.watchMap(active || (this.foreground && this.insightsVisible && available));
     } catch {
       this.toast('无法持续更新当前位置，请检查定位权限。');
       this.scene?.track(false);
@@ -355,17 +350,17 @@ struct Index {
     this.signalLevel = signal.level;
     this.signalQuality = unavailable || signal.quality;
     this.dockPrecision = dockAccuracy(signal, this.satelliteOnly);
-    this.satellitePrecision = signal.satellitePrecision;
-    this.otherPrecision = signal.otherPrecision;
-    this.signalSource = signal.source;
     this.trackMode = recorder.mode;
     this.movement = weak || !this.dockPrecision || (recorder.lastPoint?.accuracy ?? 0) > 35 ? '识别中' : recorder.movement;
-    if (this.inLocation || this.showSignal) {
+    const viewingLocation = this.insightsVisible && this.insight === '定位';
+    if (viewingLocation || this.showSignal) {
       this.sky = sky;
       this.skyStatus = unavailable || this.skyMonitor.status;
     }
-    if (this.inLocation) {
-      this.metrics = signal.source ? recorder.lastPoint : undefined;
+    if (viewingLocation) {
+      this.satelliteFix = signal.satellite;
+      this.networkFix = signal.network;
+      this.otherFix = signal.other;
       this.systemPaused = recorder.suspended && !recorder.wifiPaused;
       this.lastFix = this.running ? recorder.lastFix : this.session.lastFix ?? 0;
       this.breaks = this.running ? recorder.breaks : this.session.breaks ?? 0;
@@ -552,6 +547,23 @@ struct Index {
 
   private open(page: string): void {
     this.paths.pushPath({ name: page });
+  }
+
+  private openInsights(tab: Insight = '探索'): void {
+    // Prepare the first frame before navigation and keep the same foreground
+    // subscriptions while switching between the map and either insight.
+    this.insightsVisible = true;
+    this.showInsight(tab);
+    this.open('探索与定位');
+  }
+
+  private showInsight(tab: Insight): void {
+    this.insight = tab;
+    if (tab === '定位') this.refreshSignal();
+    if (tab === '探索') {
+      const time = Number(this.store!.value('latestSnapshot') || this.store!.value('lastTime'));
+      this.latestSnapshot = time ? shotDate(time, new Date(time).getFullYear() !== new Date().getFullYear()) : '';
+    }
   }
 
   private calendar(selection?: IHistorySelection): void {
@@ -969,7 +981,7 @@ struct Index {
       }.height(40).width('100%').padding({ left: 10, right: 10 }).accessibilityGroup(true)
       .onClick(() => {
         this.showSummary = false;
-        this.open('探索');
+        this.openInsights();
       })
       this.metricChoice('探索面积', false)
       this.metricChoice('覆盖率', true)
@@ -1085,10 +1097,8 @@ struct Index {
         '，' + this.skyStatus))
       .accessibilityDescription('查看定位与后台记录详情')
       .onClick(() => {
-        // Keep the same subscription through the popup-to-page transition.
-        this.inLocation = true;
         this.showSignal = false;
-        this.open('定位与后台记录');
+        this.openInsights('定位');
       })
       Row() {
         this.modeChoice('自动')
@@ -1164,7 +1174,7 @@ struct Index {
       }.width('100%').constraintSize({ maxWidth: 600 })
       Row() {
         this.tab($r('sys.symbol.map'), '地图，收起工具栏', () => this.fold(true), true)
-        this.tab($r('sys.symbol.histogram'), '探索', () => this.open('探索'))
+        this.tab($r('sys.symbol.histogram'), '探索与定位', () => this.openInsights())
         this.tab($r('sys.symbol.square_stack_3d'), '地图与迷雾', () => this.openPanel('地图与迷雾'))
         this.tab($r('sys.symbol.square_and_pencil'), '操作', () => this.openPanel('操作'))
         this.tab($r('sys.symbol.gearshape'), '设置', () => this.open('设置'))
@@ -1311,11 +1321,11 @@ struct Index {
   // Read live values inside the Text nodes. Plain @Builder parameters capture
   // the values from navigation time, often before the first satellite report.
   @Builder
-  private reading(label: () => string, value: () => string, primary: boolean = false) {
+  private reading(label: () => string, value: () => string) {
     Column({ space: 4 }) {
       Text(label()).fontColor($r('app.color.muted')).maxLines(1).minFontSize(10).maxFontSize(12)
       Text(value()).fontColor($r('app.color.ink')).fontWeight(FontWeight.Medium)
-        .height(primary ? 28 : 21).maxLines(1).minFontSize(11).maxFontSize(primary ? 19 : 17)
+        .height(21).maxLines(1).minFontSize(11).maxFontSize(17)
     }.layoutWeight(1).alignItems(HorizontalAlign.Start).accessibilityGroup(true)
   }
 
@@ -1350,60 +1360,73 @@ struct Index {
   }
 
   @Builder
-  private locationInfo() {
+  private sourceSection(source: '卫星' | '网络' | '其他', icon: Resource, fix: () => IProviderFix | undefined) {
     Column({ space: 10 }) {
-      Row({ space: 8 }) {
-        Column({ space: 4 }) {
-          Text(this.satellitePrecision ? this.signalSource + '定位精度' : '卫星定位')
-            .fontColor($r('app.color.muted')).maxLines(1).minFontSize(10).maxFontSize(12)
-          Text(this.satellitePrecision ? '±' + this.satellitePrecision : this.sky ? '等待定位' : this.skyStatus || '等待卫星数据')
-            .fontColor(this.satellitePrecision ? $r('app.color.blue') : $r('app.color.muted')).fontWeight(FontWeight.Bold)
-            .height(28).maxLines(1).minFontSize(11).maxFontSize(this.satellitePrecision ? 24 : 15)
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start).accessibilityGroup(true)
-        if (this.sky) {
-          this.reading(() => this.sky?.used === undefined ? '卫星总数' : '参与定位 / 可见卫星',
-            () => this.sky ? satelliteCount(this.sky) : '', true)
-          if (this.sky.mean !== undefined) {
-            this.reading(() => '平均载噪比', () => this.sky ? signalStrength(this.sky) : '', true)
-          }
+      Row({ space: 7 }) {
+        SymbolGlyph(icon).fontSize(19).fontColor([$r('app.color.blue')])
+        Text(source === '卫星' ? '卫星定位' : source === '网络' ? '网络定位' :
+          fix()?.source === '室内' ? '室内定位' : '来源未知')
+          .fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+        if (fix()?.source === 'RTK') {
+          Text('RTK').fontSize(13).fontColor($r('app.color.muted'))
         }
-      }.width('100%').alignItems(VerticalAlign.Top)
-      if (this.sky && this.sky.satellites.length) {
-        SatelliteChart({ sky: this.sky })
-      } else if (this.sky || (this.satellitePrecision && this.skyStatus)) {
-        Text(this.sky ? (this.sky.total ? '缺少卫星明细' : '未搜到卫星') : this.skyStatus)
-          .width('100%').fontColor($r('app.color.muted')).fontSize(13)
-      }
-    }.padding({ left: 8, right: 8, top: 6, bottom: 2 }).width('100%')
-
-    if (this.metrics) {
-      Column({ space: 10 }) {
-        if (this.otherPrecision) {
+        Blank()
+        Text(fix() ? '±' + fix()!.precision : '未定位').fontFeature('tnum 1')
+          .fontColor(fix() ? $r('app.color.blue') : $r('app.color.muted'))
+          .fontWeight(fix() ? FontWeight.Bold : FontWeight.Regular).maxLines(1)
+          .minFontSize(12).maxFontSize(fix() ? 20 : 14).flexShrink(1)
+      }.width('100%').height(25).accessibilityGroup(true)
+      if (fix()) {
+        if (motionReadings(fix()!.point).length) {
           Row({ space: 8 }) {
-            Text(this.signalSource === '未知' ? '定位精度 · 来源未知' : this.signalSource + '定位精度')
-              .fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
-            if (this.satelliteOnly) {
-              Text('仅预览').fontSize(12).fontColor($r('app.color.muted'))
-            }
-            Blank()
-            Text('±' + this.otherPrecision).fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.blue'))
-          }.width('100%').accessibilityGroup(true)
-        }
-        if (motionReadings(this.metrics).length) {
-          Row({ space: 8 }) {
-            ForEach(motionReadings(this.metrics), (item: IMotionReading) => {
+            ForEach(motionReadings(fix()!.point), (item: IMotionReading) => {
               this.reading(() => item.label, () => item.value)
             }, (item: IMotionReading) => item.label + item.value)
           }.width('100%')
         }
         Row({ space: 8 }) {
           Text('经度 / 纬度').fontSize(13).fontColor($r('app.color.muted'))
-          Text(this.metrics.longitude.toFixed(6) + ' / ' + this.metrics.latitude.toFixed(6))
-            .fontColor($r('app.color.ink')).layoutWeight(1).textAlign(TextAlign.End)
+          Text(fix()!.point.longitude.toFixed(6) + ' / ' + fix()!.point.latitude.toFixed(6))
+            .fontColor($r('app.color.ink')).layoutWeight(1).textAlign(TextAlign.End).fontFeature('tnum 1')
             .maxLines(1).minFontSize(11).maxFontSize(14)
         }.width('100%').accessibilityGroup(true)
-      }.padding({ left: 16, right: 16, top: 12, bottom: 12 })
-      .width('100%').borderRadius(16).backgroundColor($r('app.color.surface'))
+      }
+      if (source === '卫星') {
+        Divider().color($r('app.color.separator'))
+        if (this.sky) {
+          Row({ space: 6 }) {
+            Text(this.sky.used === undefined ? '可见卫星' : '参与 / 可见')
+              .fontSize(13).fontColor($r('app.color.muted'))
+            Text(satelliteCount(this.sky)).fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+            if (this.sky.mean !== undefined) {
+              Blank()
+              Text('平均载噪比').fontSize(13).fontColor($r('app.color.muted'))
+              Text(signalStrength(this.sky)).maxLines(1).minFontSize(11).maxFontSize(15).flexShrink(1)
+                .fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
+            }
+          }.width('100%').height(21).accessibilityGroup(true)
+        }
+        if (this.sky?.satellites.length) {
+          SatelliteChart({ sky: this.sky! })
+        } else {
+          Text(this.sky ? (this.sky.total ? '缺少卫星明细' : '未搜到卫星') : this.skyStatus || '等待卫星数据')
+            .width('100%').fontColor($r('app.color.muted')).fontSize(13)
+        }
+      }
+    }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: source === '卫星' ? 8 : 12 })
+    .borderRadius(18).backgroundColor($r('app.color.surface'))
+  }
+
+  @Builder
+  private locationInfo() {
+    if (this.precise && this.locationOn && !this.systemPaused) {
+      this.sourceSection('卫星', $r('sys.symbol.beidou_satellite'), () => this.satelliteFix)
+      this.sourceSection('网络', $r('sys.symbol.dot_radiowaves_left_and_right'), () => this.networkFix)
+      if (this.otherFix) {
+        this.sourceSection('其他', $r('sys.symbol.scope'), () => this.otherFix)
+      }
+    } else {
+      Text(this.skyStatus).width('100%').fontSize(14).fontColor($r('app.color.muted')).padding({ left: 8, right: 8 })
     }
 
     if (this.running || this.session.active || this.lastFix || this.filtered || this.samples > 0 || this.elapsed >= 1000) {
@@ -1487,28 +1510,74 @@ struct Index {
   }
 
   @Builder
+  private insightOption(tab: Insight) {
+    Button({ type: ButtonType.Normal }) {
+      Text(tab).fontSize(16).fontWeight(this.insight === tab ? FontWeight.Bold : FontWeight.Medium)
+        .fontColor(this.insight === tab ? $r('app.color.blue') : $r('app.color.muted'))
+    }.layoutWeight(1).height(36).borderRadius(18)
+    .backgroundColor(this.insight === tab ? $r('app.color.surface') : Color.Transparent)
+    .accessibilityText(tab).accessibilitySelected(this.insight === tab)
+    .onClick(() => { if (this.insight !== tab) this.showInsight(tab); })
+  }
+
+  @Builder
+  private insights() {
+    Column() {
+      Stack() {
+        Row() {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(18).fontColor([$r('app.color.ink')])
+          }.width(40).height(40).backgroundColor($r('app.color.separator')).accessibilityText('返回')
+          .onClick(() => { this.paths.pop(); })
+        }.width('100%').padding({ left: 16 })
+        Row() {
+          this.insightOption('探索')
+          this.insightOption('定位')
+        }.width(196).constraintSize({ maxWidth: 'calc(100% - 128vp)' }).padding(3).borderRadius(21)
+        .backgroundColor($r('app.color.separator'))
+      }.height(54).width('100%')
+      Column() {
+        if (this.insight === '探索') {
+          this.pageContents('探索')
+        } else {
+          this.pageContents('定位')
+        }
+      }.layoutWeight(1).width('100%')
+    }.width('100%').height('100%')
+  }
+
+  @Builder
   private destination(name: string) {
     NavDestination() {
       if (name === '探索日历') {
         ExplorationCalendar({ store: this.store!, paths: this.paths, quick: this.historySelection,
           leaveQuick: () => { this.historySelection = undefined; },
           viewing: $comparing, dark: this.dark() })
+      } else if (name === '探索与定位') {
+        this.insights()
       } else {
         this.pageContents(name)
       }
-    }.title(name).hideTitleBar(name === '探索日历')
+    }.title(name).hideTitleBar(name === '探索日历' || name === '探索与定位')
     .padding(name === '探索日历' ? 0 : {
       top: this.getUIContext().px2vp(this.top), bottom: this.getUIContext().px2vp(this.bottom),
       left: this.getUIContext().px2vp(this.safeLeft), right: this.getUIContext().px2vp(this.safeRight) })
     .backgroundColor($r('app.color.canvas'))
     .onShown(() => {
-      if (name === '定位与后台记录') this.locationVisible(true);
-      if (name === '探索') {
-        const time = Number(this.store!.value('latestSnapshot') || this.store!.value('lastTime'));
-        this.latestSnapshot = time ? shotDate(time, new Date(time).getFullYear() !== new Date().getFullYear()) : '';
+      if (name === '探索与定位') {
+        this.insightsVisible = true;
+        this.mapVisibility();
+        this.sync();
+        if (this.insight === '探索') this.showInsight('探索');
       }
     })
-    .onHidden(() => { if (name === '定位与后台记录') this.locationVisible(false); })
+    .onHidden(() => {
+      if (name === '探索与定位') {
+        this.insightsVisible = false;
+        this.mapVisibility();
+        this.gaps = [];
+      }
+    })
     .onBackPressed(() => {
       if (name === '探索日历' && this.comparing && !this.historySelection) {
         this.comparing = false;
@@ -1521,7 +1590,7 @@ struct Index {
   @Builder
   private pageContents(name: string) {
       Scroll() {
-        Column({ space: name === '定位与后台记录' ? 10 : 14 }) {
+        Column({ space: name === '定位' ? 10 : 14 }) {
           if (VAULT_PAGES.includes(name)) {
             Vault({
               pageName: name, currentStore: () => this.store!, state: this.vault, paths: this.paths,
@@ -1556,7 +1625,7 @@ struct Index {
             })
           } else if (name === '探索') {
             this.stats()
-          } else if (name === '定位与后台记录') {
+          } else if (name === '定位') {
             this.locationInfo()
           } else if (name === '数据与隐私') {
             this.note('本机保存探索格、上次地图视野和恢复记录需要的状态。结束记录后不保留逐点轨迹。')
@@ -1570,11 +1639,14 @@ struct Index {
             Image($r('app.media.app_icon')).width(84).height(84).borderRadius(21)
             Text($r('app.string.app_name')).fontSize(22).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
             this.row('版本', '1.0.0')
-            this.note('采用 Apache-2.0 许可证。使用华为地图服务、Natural Earth 陆地数据、fflate、sax 和 js-md5。')
+            this.row('开源许可', '', () => this.open('开源许可'))
+            this.note('采用 Apache-2.0 许可证。使用华为地图服务和 Natural Earth 陆地数据。')
+          } else if (name === '开源许可') {
+            OpenSourceLicenses()
           }
         }.width('100%').constraintSize({ maxWidth: 600 }).padding({
-          top: name === '定位与后台记录' || name === '设置' || VAULT_PAGES.includes(name) ? 8 : 14, left: 16, right: 16,
-          bottom: name === '定位与后台记录' ? 12 : name === '探索' || name === '设置' || VAULT_PAGES.includes(name) ? 14 : 48 })
+          top: name === '定位' || name === '设置' || VAULT_PAGES.includes(name) ? 8 : 14, left: 16, right: 16,
+          bottom: name === '定位' ? 12 : name === '探索' || name === '设置' || VAULT_PAGES.includes(name) ? 14 : 48 })
       }.width('100%').height('100%').align(Alignment.Top)
       .scrollBar(name === '探索' ? BarState.Off : BarState.Auto)
   }
@@ -1594,7 +1666,7 @@ struct Index {
         .position({ top: this.getUIContext().px2vp(this.top) + 8, left: this.getUIContext().px2vp(this.safeLeft) + 14,
           right: this.getUIContext().px2vp(this.safeRight) + 14 })
         .hitTestBehavior(this.warning ? HitTestMode.Default : HitTestMode.None)
-        .onClick(() => { if (this.warning) this.open('定位与后台记录'); })
+        .onClick(() => { if (this.warning) this.openInsights('定位'); })
     }
   }
 

@@ -9,7 +9,7 @@ import { shotDate, shotTime, Timeline } from '../core/Timeline';
 import { Backup, clientFor } from '../services/Backup';
 import { CredentialError } from '../services/WebDavCredentials';
 import { showNotice } from './Feedback';
-import { SnapshotHeading } from './SnapshotHeading';
+import { SheetHeading } from './SheetHeading';
 
 export const VAULT_PAGES: string[] = ['存档与备份', '本机快照', 'WebDAV', '连接 WebDAV', '备份历史', '恢复预览', '导入轨迹', '导出 VRSS'];
 
@@ -296,7 +296,7 @@ export struct Vault {
   private snapshotActions() {
     Column() {
       if (this.chosen) {
-        SnapshotHeading({
+        SheetHeading({
           title: this.chosen.time ? shotDate(this.chosen.time, true) : '备份快照',
           detail: shotTime(this.chosen.time, true),
           close: () => { this.actionsOpen = false; }
