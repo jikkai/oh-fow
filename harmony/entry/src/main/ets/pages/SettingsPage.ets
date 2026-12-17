@@ -1,7 +1,9 @@
 import type { Appearance } from '../core/Appearance';
 import type { RingMode } from '../core/LevelProgress';
+import type { Language } from '../core/Localizer';
 import type { IWifiRule } from '../core/WifiRule';
 import { ringScale } from '../core/LevelProgress';
+import { Localizer } from '../core/Localizer';
 import { LevelRing } from './LevelRing';
 
 // Use the same street layout for each swatch. The system option shows both
@@ -84,6 +86,8 @@ struct AppearanceSample {
 
 @Component
 export struct SettingsPage {
+  @StorageProp('fowLanguage') l10n: Localizer = new Localizer();
+  private readonly languages: Language[] = ['system', 'zh-CN', 'zh-TW', 'en'];
   @Require @Prop appearance: Appearance = '跟随系统';
   @Require @Prop ringMode: RingMode = '本级放大';
   @Require @Prop rank: number = 0;
@@ -93,6 +97,7 @@ export struct SettingsPage {
   @Require @Prop satelliteOnly: boolean = false;
   @Require @Prop keepScreenOn: boolean = false;
   @Require navigate: (page: string) => void = () => {};
+  @Require chooseLanguage: (language: Language) => void = () => {};
   @Require chooseAppearance: (mode: Appearance) => void = () => {};
   @Require chooseRing: (mode: RingMode) => void = () => {};
   @Require changeSource: (enabled: boolean) => void = () => {};
@@ -105,10 +110,10 @@ export struct SettingsPage {
         AppearanceSample({ mode })
       }.width('100%').padding(2)
       .border({ width: 2, radius: 14, color: this.appearance === mode ? $r('app.color.blue') : Color.Transparent })
-      Text(mode).maxLines(1).maxFontSize(13).minFontSize(11)
+      Text(this.l10n.t(mode)).maxLines(1).maxFontSize(13).minFontSize(11)
         .fontColor(this.appearance === mode ? $r('app.color.blue') : $r('app.color.muted'))
         .fontWeight(this.appearance === mode ? FontWeight.Bold : FontWeight.Medium)
-    }.layoutWeight(1).accessibilityGroup(true).accessibilityText('外观，' + mode)
+    }.layoutWeight(1).accessibilityGroup(true).accessibilityText(this.l10n.t('外观，{0}', this.l10n.t(mode)))
     .accessibilitySelected(this.appearance === mode).onClick(() => this.chooseAppearance(mode))
   }
 
@@ -117,25 +122,49 @@ export struct SettingsPage {
     Column({ space: 2 }) {
       // Show the same 65.5% level progress and five session dots even in an empty library.
       LevelRing({ progress: { mode, rank: this.rank, percent: 65.5, turns: 0.5 }, preview: true })
-      Text(mode).maxLines(1).minFontSize(11).maxFontSize(14).margin({ top: 2 })
+      Text(this.l10n.t(mode)).maxLines(1).minFontSize(11).maxFontSize(14).margin({ top: 2 })
         .fontWeight(this.ringMode === mode ? FontWeight.Bold : FontWeight.Medium)
         .fontColor(this.ringMode === mode ? $r('app.color.blue') : $r('app.color.ink'))
-      Text(ringScale(mode, this.rank, this.activeStartRank))
+      Text(ringScale(mode, this.rank, this.l10n, this.activeStartRank))
         .maxLines(1).minFontSize(10).maxFontSize(12).fontColor($r('app.color.muted'))
     }.layoutWeight(1).padding({ top: 8, bottom: 8, left: 4, right: 4 })
     .border({ radius: 14, width: 1.5, color: this.ringMode === mode ? $r('app.color.blue') : Color.Transparent })
     .backgroundColor(this.ringMode === mode ? $r('app.color.soft') : $r('app.color.canvas'))
-    .accessibilityGroup(true).accessibilityText(mode + '，' + ringScale(mode, this.rank, this.activeStartRank))
+    .accessibilityGroup(true).accessibilityText(this.l10n.t('{0}，{1}', this.l10n.t(mode), ringScale(mode, this.rank, this.l10n, this.activeStartRank)))
     .accessibilitySelected(this.ringMode === mode).onClick(() => this.chooseRing(mode))
+  }
+
+  private languageLabel(language: Language): string {
+    switch (language) {
+      case 'zh-CN': return '简体中文';
+      case 'zh-TW': return '繁體中文（台灣）';
+      case 'en': return 'English';
+      default: return this.l10n.t('跟随系统');
+    }
+  }
+
+  @Builder
+  private languagePicker() {
+    Row({ space: 8 }) {
+      Text(this.l10n.t('语言')).fontSize(15).fontColor($r('app.color.ink')).layoutWeight(1)
+      Select(this.languages.map((language: Language): SelectOption => ({ value: this.languageLabel(language) })))
+        .value(this.languageLabel(this.l10n.language))
+        .selected(this.languages.indexOf(this.l10n.language))
+        .font({ size: 14 }).fontColor($r('app.color.blue')).backgroundColor(Color.Transparent)
+        .accessibilityDescription(this.l10n.t('语言'))
+        .onSelect((index: number) => this.chooseLanguage(this.languages[index]))
+    }.width('100%').constraintSize({ minHeight: 46 })
   }
 
   @Builder
   private appearanceControls() {
     Column() {
+      this.languagePicker()
+      Divider().color($r('app.color.separator')).margin({ bottom: 12 })
       Row() {
-        Text('外观').fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+        Text(this.l10n.t('外观')).fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
         Blank()
-        Text('面积单位 · 公制').fontSize(12).fontColor($r('app.color.muted'))
+        Text(this.l10n.t('面积单位 · 公制')).fontSize(12).fontColor($r('app.color.muted'))
       }.width('100%').padding({ left: 3, right: 3 })
       Row({ space: 8 }) {
         this.theme('跟随系统')
@@ -143,14 +172,14 @@ export struct SettingsPage {
         this.theme('深色')
       }.width('100%').margin({ top: 9, bottom: 14 })
       Divider().color($r('app.color.separator'))
-      Text('等级进度环').fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+      Text(this.l10n.t('等级进度环')).fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
         .width('100%').padding({ left: 3 }).margin({ top: 12, bottom: 10 })
       Row({ space: 8 }) {
         this.ringChoice('仅等级')
         this.ringChoice('本级放大')
         this.ringChoice('本次点阵')
       }.width('100%')
-    }.width('100%').padding({ left: 13, right: 13, top: 13, bottom: 14 })
+    }.width('100%').padding({ left: 13, right: 13, top: 3, bottom: 14 })
     .backgroundColor($r('app.color.surface')).borderRadius(20)
   }
 
@@ -166,12 +195,12 @@ export struct SettingsPage {
   }
 
   @Builder
-  private link(symbol: Resource, label: string, page: string) {
+  private link(symbol: Resource, page: string) {
     Row({ space: 10 }) {
       this.icon(symbol)
-      Text(label).fontSize(15).fontColor($r('app.color.ink')).layoutWeight(1)
+      Text(this.l10n.t(page)).fontSize(15).fontColor($r('app.color.ink')).layoutWeight(1)
       if (page === 'Wi-Fi 自动暂停') {
-        Text(this.wifi.enabled ? this.wifi.networks.length + ' 个网络' : '关闭')
+        Text(this.wifi.enabled ? this.l10n.t('{0} 个网络', this.wifi.networks.length) : this.l10n.t('已停用'))
           .fontSize(13).fontColor($r('app.color.muted'))
       }
       SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(13).fontColor([$r('app.color.muted')])
@@ -182,25 +211,25 @@ export struct SettingsPage {
   @Builder
   private recording() {
     Column() {
-      this.link($r('sys.symbol.wifi'), 'Wi-Fi 自动暂停', 'Wi-Fi 自动暂停')
+      this.link($r('sys.symbol.wifi'), 'Wi-Fi 自动暂停')
       this.separator()
       Row({ space: 10 }) {
         this.icon($r('sys.symbol.beidou_satellite'))
         Column({ space: 2 }) {
-          Text('仅用卫星定位消雾').fontSize(15).fontColor($r('app.color.ink'))
-          Text(this.active ? '结束记录后可更改' : '仅接受卫星或 RTK 定位')
+          Text(this.l10n.t('仅用卫星定位消雾')).fontSize(15).fontColor($r('app.color.ink'))
+          Text(this.active ? this.l10n.t('结束记录后可更改') : this.l10n.t('仅接受卫星或 RTK 定位'))
             .fontSize(12).fontColor($r('app.color.muted'))
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         Toggle({ type: ToggleType.Switch, isOn: this.satelliteOnly }).selectedColor('#0061D9')
-          .enabled(!this.active).accessibilityText('仅用卫星定位消雾')
+          .enabled(!this.active).accessibilityText(this.l10n.t('仅用卫星定位消雾'))
           .onChange((enabled: boolean) => this.changeSource(enabled))
       }.width('100%').padding({ top: 9, bottom: 9 })
       this.separator()
       Row({ space: 10 }) {
         this.icon($r('sys.symbol.sun_max'))
-        Text('记录时保持屏幕常亮').fontSize(15).fontColor($r('app.color.ink')).layoutWeight(1)
+        Text(this.l10n.t('记录时保持屏幕常亮')).fontSize(15).fontColor($r('app.color.ink')).layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.keepScreenOn }).selectedColor('#0061D9')
-          .accessibilityText('记录时保持屏幕常亮').onChange((enabled: boolean) => this.changeScreen(enabled))
+          .accessibilityText(this.l10n.t('记录时保持屏幕常亮')).onChange((enabled: boolean) => this.changeScreen(enabled))
       }.width('100%').constraintSize({ minHeight: 48 }).padding({ top: 6, bottom: 6 })
     }.width('100%').padding({ left: 16, right: 14 }).borderRadius(18).backgroundColor($r('app.color.surface'))
   }
@@ -210,11 +239,11 @@ export struct SettingsPage {
       this.appearanceControls()
       this.recording()
       Column() {
-        this.link($r('sys.symbol.archivebox'), '存档与备份', '存档与备份')
+        this.link($r('sys.symbol.archivebox'), '存档与备份')
         this.separator()
-        this.link($r('sys.symbol.lock_shield'), '数据与隐私', '数据与隐私')
+        this.link($r('sys.symbol.lock_shield'), '数据与隐私')
         this.separator()
-        this.link($r('sys.symbol.info_circle'), '关于', '关于')
+        this.link($r('sys.symbol.info_circle'), '关于')
       }.width('100%').padding({ left: 16, right: 14 }).borderRadius(18).backgroundColor($r('app.color.surface'))
     }.width('100%')
   }

@@ -5,6 +5,8 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 
 export default class EntryAbility extends UIAbility {
   onConfigurationUpdate(config: Configuration): void {
+    const language = config.locale?.toString() ?? config.language;
+    if (language) AppStorage.setOrCreate('systemLanguage', language);
     if (config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ||
       config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT) {
       AppStorage.setOrCreate('darkMode', config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK);

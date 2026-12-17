@@ -1,3 +1,5 @@
+import type { Locale } from './Localizer';
+
 export interface IPoint {
   latitude: number;
   longitude: number;
@@ -184,8 +186,8 @@ export function areaText(area: number): string {
   return (area / 1000000).toFixed(6) + ' km²';
 }
 
-export function changeText(area: number): string {
-  return area < 1000000 ? Math.round(area).toLocaleString('zh-CN') + ' m²' : areaText(area);
+export function changeText(area: number, locale: Locale): string {
+  return area < 1000000 ? Math.round(area).toLocaleString(locale) + ' m²' : areaText(area);
 }
 
 export function coverageText(area: number): string {

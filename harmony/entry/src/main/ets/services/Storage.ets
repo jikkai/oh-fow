@@ -601,7 +601,7 @@ export class Storage {
   async select(context: common.UIAbilityContext, file?: ICheckpoint): Promise<IRestore | undefined> {
     if (this.session.active) throw new Error('请先结束记录，再恢复存档。');
     if (file) return this.localPlan(file);
-    const uris = await new picker.DocumentViewPicker(context).select({ maxSelectNumber: 1, fileSuffixFilters: ['探索存档|.fwss,.vrss'] });
+    const uris = await new picker.DocumentViewPicker(context).select({ maxSelectNumber: 1, fileSuffixFilters: ['FWSS / VRSS|.fwss,.vrss'] });
     if (!uris.length) return undefined;
     return this.inspect(read(uris[0]));
   }

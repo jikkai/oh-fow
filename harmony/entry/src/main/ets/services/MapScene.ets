@@ -4,6 +4,7 @@ import type { Bitmap, ChangeFilter, IComparison, MapPhase } from '../core/Compar
 import type { Drawing } from '../core/Drawing';
 import type { Eraser, IGrid } from '../core/Eraser';
 import type { ICell, IFix, IPoint } from '../core/Fog';
+import type { Locale } from '../core/Localizer';
 import type { IRoute } from '../core/Route';
 import type { IGuidance } from '../core/RouteGuidance';
 import type { Storage } from './Storage';
@@ -36,6 +37,11 @@ function cameraView(camera: mapCommon.CameraPosition): mapCommon.CameraPosition 
 function logCameraFailure(stage: string, error: BusinessError): void {
   // Native error messages can contain coordinates or SQL parameters.
   hilog.warn(0, 'Fow', 'Map camera %{public}s failed, code=%{public}s', stage, String(error?.code ?? 'unknown'));
+}
+
+function mapLanguage(locale: Locale): string {
+  if (locale === 'en') return 'en-Latn-US';
+  return locale === 'zh-TW' ? 'zh-Hant' : 'zh-Hans';
 }
 
 export class MapScene {
@@ -81,8 +87,8 @@ export class MapScene {
   private cameraNotice = -1;
   onCameraWarning: (visible: boolean) => void = () => {};
 
-  constructor(context: common.UIAbilityContext, store: Storage, bottom: number, dark: boolean, update: (status: string) => void,
-    toggle: () => void, onFollow: (active: boolean) => void, loaded: () => void, comparison?: IComparison) {
+  constructor(context: common.UIAbilityContext, store: Storage, bottom: number, dark: boolean, locale: Locale,
+    update: (status: string) => void, toggle: () => void, onFollow: (active: boolean) => void, loaded: () => void, comparison?: IComparison) {
     this.loaded = loaded;
     this.toggle = toggle;
     this.onFollow = onFollow;
@@ -92,6 +98,7 @@ export class MapScene {
     this.update = update;
     const view = comparison ? changeView(comparison, '全部') : undefined;
     this.options = {
+      language: mapLanguage(locale),
       mapType: store.value('satellite') === '1' ? mapCommon.MapType.SATELLITE : mapCommon.MapType.STANDARD,
       dayNightMode: dark ? mapCommon.DayNightMode.NIGHT : mapCommon.DayNightMode.DAY,
       position: view ? { target: view.target, zoom: view.zoom } : this.initialCamera(),
@@ -236,6 +243,17 @@ export class MapScene {
 
   get satellite(): boolean {
     return this.options.mapType === mapCommon.MapType.SATELLITE;
+  }
+
+  setLanguage(locale: Locale): void {
+    const language = mapLanguage(locale);
+    if (language === this.options.language) return;
+    try {
+      this.controller?.setLanguage(language);
+      this.options.language = language;
+    } catch {
+      hilog.warn(0, 'Fow', 'Failed to change map language');
+    }
   }
 
   setDark(dark: boolean): void {

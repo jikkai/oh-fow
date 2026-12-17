@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "location_reason", "value": "Show your position on the map and clear fog as you move while recording." },
+    { "name": "background_reason", "value": "Keep clearing fog while recording when you lock the screen or switch apps." }
+  ]
+}

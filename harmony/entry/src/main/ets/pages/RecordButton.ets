@@ -1,10 +1,12 @@
 import type { AnimatorResult } from '@kit.ArkUI';
 import { vibrator } from '@kit.SensorServiceKit';
+import { Localizer } from '../core/Localizer';
 
 const HOLD_MS = 650;
 
 @Component
 export struct RecordButton {
+  @StorageProp('fowLanguage') l10n: Localizer = new Localizer();
   @Require @Prop @Watch('resetHold') running: boolean = false;
   @Require @Prop @Watch('resetHold') pending: boolean = false;
   @Prop paused: boolean = false;
@@ -46,8 +48,8 @@ export struct RecordButton {
   }
 
   private label(): string {
-    if (this.paused) return 'Wi-Fi 已暂停，长按结束本次记录';
-    return this.running ? '长按停止记录' : '长按开始记录';
+    if (this.paused) return this.l10n.t('Wi-Fi 已暂停，长按结束本次记录');
+    return this.running ? this.l10n.t('长按停止记录') : this.l10n.t('长按开始记录');
   }
 
   build() {
@@ -76,7 +78,7 @@ export struct RecordButton {
       .animation({ duration: 160, curve: Curve.EaseOut })
     }.width(60).height(48).opacity(this.pending ? 0.55 : 1).accessibilityGroup(true)
     .accessibilityText(this.label())
-    .accessibilityCustomActions([{ name: this.running ? '结束记录' : '开始记录', onAction: this.confirmToggle }])
+    .accessibilityCustomActions([{ name: this.running ? this.l10n.t('结束记录') : this.l10n.t('开始记录'), onAction: this.confirmToggle }])
     .onTouch((event: TouchEvent) => {
       if (event.type === TouchType.Down && event.touches.length === 1) this.beginHold();
       else if (event.type !== TouchType.Move) this.resetHold();

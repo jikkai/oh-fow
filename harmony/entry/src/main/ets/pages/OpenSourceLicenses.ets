@@ -1,4 +1,5 @@
 import { util } from '@kit.ArkTS';
+import { Localizer } from '../core/Localizer';
 import { SheetHeading } from './SheetHeading';
 
 interface ILibraryNotice {
@@ -10,6 +11,7 @@ interface ILibraryNotice {
 
 @Component
 export struct OpenSourceLicenses {
+  @StorageProp('fowLanguage') l10n: Localizer = new Localizer();
   @StorageLink('navigationHeight') bottom: number = 0;
   @State libraries: ILibraryNotice[] = [];
   @State opened: boolean = false;
@@ -63,7 +65,7 @@ export struct OpenSourceLicenses {
   build() {
     Column() {
       if (!this.libraries.length) {
-        Text('无法读取开源许可').fontColor($r('app.color.muted')).padding(16)
+        Text(this.l10n.t('无法读取开源许可')).fontColor($r('app.color.muted')).padding(16)
       }
       ForEach(this.libraries, (library: ILibraryNotice, index: number) => {
         if (index > 0) {

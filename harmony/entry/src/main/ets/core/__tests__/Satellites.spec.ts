@@ -1,6 +1,9 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
+import { Localizer } from '../Localizer';
 import { constellations, satelliteCount, satelliteReport, signalStrength, skyProfile, visibleInSky } from '../Satellites';
+
+const zh = new Localizer('zh-CN');
 
 const frame = {
   satellitesNumber: 4, satelliteIds: [1, 1, 2, 3], satelliteConstellation: [1, 5, 5, 1],
@@ -9,7 +12,7 @@ const frame = {
 
 test('used-in-fix is a bit flag and signal mean excludes unused and invalid measurements', () => {
   const sky = satelliteReport({ ...frame, satelliteAdditionalInfo: [15, 4, 6, 3] }, 1000);
-  assert.equal(satelliteCount(sky), '3 / 4');
+  assert.equal(satelliteCount(sky, zh), '3 / 4');
   assert.equal(signalStrength(sky), '33 dB-Hz');
   assert.deepEqual(sky.satellites.filter(visibleInSky).map(s => s.constellation), ['GPS', '北斗', 'GPS']);
 });
@@ -17,11 +20,11 @@ test('used-in-fix is a bit flag and signal mean excludes unused and invalid meas
 test('missing or partial metadata cannot masquerade as zero satellites used', () => {
   for (const satelliteAdditionalInfo of [undefined, [4, 4]]) {
     const sky = satelliteReport({ ...frame, satelliteAdditionalInfo }, 1000);
-    assert.equal(satelliteCount(sky), '4 颗');
+    assert.equal(satelliteCount(sky, zh), '4 颗');
     assert.equal(sky.mean, undefined);
   }
   const none = satelliteReport({ ...frame, satelliteAdditionalInfo: [0, 0, 0, 0] }, 1000);
-  assert.equal(satelliteCount(none), '0 / 4');
+  assert.equal(satelliteCount(none, zh), '0 / 4');
   assert.equal(none.mean, undefined);
   assert.equal(signalStrength(none), '');
 });

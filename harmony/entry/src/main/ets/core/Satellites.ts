@@ -1,3 +1,5 @@
+import type { Localizer } from './Localizer';
+
 // Satellite arrays share indices. Missing optional fields do not mean zero satellites used.
 export interface ISatelliteInput {
   satellitesNumber: number;
@@ -84,8 +86,8 @@ export function satelliteReport(data: ISatelliteInput, time: number): ISky {
   return { time, total: count, used, mean: sum / readings.length, strongestMean, satellites };
 }
 
-export function satelliteCount(sky: ISky): string {
-  return sky.used === undefined ? sky.total + ' 颗' : sky.used + ' / ' + sky.total;
+export function satelliteCount(sky: ISky, l10n: Localizer): string {
+  return sky.used === undefined ? l10n.t('{0} 颗', sky.total) : sky.used + ' / ' + sky.total;
 }
 
 export function signalStrength(sky: ISky): string {

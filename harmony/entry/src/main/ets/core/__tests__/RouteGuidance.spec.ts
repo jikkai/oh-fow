@@ -1,8 +1,10 @@
 import type { IPoint } from '../Fog';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
+import { Localizer } from '../Localizer';
 import { RouteGuidance } from '../RouteGuidance';
 
+const zh = new Localizer('zh-CN');
 const point = (east: number, north = 0): IPoint => ({ longitude: east / 111195, latitude: north / 111195 });
 const turn = { segments: [[point(0), point(100), point(100, 100)]], meters: 240, seconds: 120 };
 function at(guide: RouteGuidance, position: IPoint, time: number, accuracy = 5) {
@@ -13,7 +15,8 @@ test('project onto a road, scale the provider estimates and show the next turn',
   const guide = new RouteGuidance(turn);
   const info = at(guide, point(50, 4), 1000);
   assert.equal(info.state, '沿线行进');
-  assert.equal(info.cue, '50 m 后左转');
+  assert.equal(info.cue(zh), '50 m 后左转');
+  assert.equal(info.cue(new Localizer('en')), 'Turn left in 50 m');
   assert.equal(Math.round(info.meters), 180);
   assert.equal(Math.round(info.seconds), 90);
   assert.equal(guide.match?.foot.latitude, 0);
@@ -27,7 +30,7 @@ test('far approaches and noisy departures preserve progress until the user rejoi
   const guide = new RouteGuidance(turn);
   const approach = at(guide, point(50, -100), 1000);
   assert.equal(approach.state, '前往路线');
-  assert.match(approach.cue, /北.*100 m/);
+  assert.match(approach.cue(zh), /北.*100 m/);
   assert.equal(approach.fraction, 0);
   const along = at(guide, point(40), 2000);
   const away = at(guide, point(60, -30), 3000);
@@ -58,7 +61,7 @@ test('stale, inaccurate and reordered positions cannot complete a route', () => 
 test('out-and-back follows the outbound edge first and returns along the same road', () => {
   const guide = new RouteGuidance({ segments: [[point(0), point(100), point(0)]], meters: 200, seconds: 0 });
   assert.equal(at(guide, point(0), 1000).fraction, 0);
-  assert.equal(at(guide, point(50), 2000).cue, '50 m 后掉头');
+  assert.equal(at(guide, point(50), 2000).cue(zh), '50 m 后掉头');
   assert.equal(Math.round(at(guide, point(42), 2500).meters), 150);
   at(guide, point(98), 3000);
   assert.equal(Math.round(at(guide, point(60), 4000).meters), 60);
@@ -70,7 +73,7 @@ test('walking backwards or past the endpoint does not report false completion', 
   const current = at(guide, point(80), 1000);
   const backwards = at(guide, point(30), 2000);
   assert.equal(backwards.state, '偏离路线');
-  assert.match(backwards.cue, /东.*50 m/);
+  assert.match(backwards.cue(zh), /东.*50 m/);
   assert.equal(backwards.fraction, current.fraction);
   const missed = at(guide, point(100, 124), 3000);
   assert.equal(missed.state, '偏离路线');
@@ -84,12 +87,12 @@ test('a crossing never skips the next section on first approach', () => {
   at(guide, point(-40), 1000);
   const crossing = at(guide, point(0, 4), 2000);
   assert.ok(crossing.fraction < 0.25);
-  assert.match(crossing.cue, /右转/);
+  assert.match(crossing.cue(zh), /右转/);
 });
 
 test('snapped gaps are excluded from mileage, progress and route matching', () => {
   const guide = new RouteGuidance({ segments: [[point(0), point(100)], [point(500), point(600)]], meters: 200, seconds: 0 });
-  assert.equal(at(guide, point(50), 1000).cue, '50 m 后前往下一段');
+  assert.equal(at(guide, point(50), 1000).cue(zh), '50 m 后前往下一段');
   assert.equal(at(guide, point(300), 2000).state, '偏离路线');
   const info = at(guide, point(510), 3000);
   assert.equal(Math.round(info.meters), 90);
@@ -112,7 +115,11 @@ test('bus guidance announces boarding and alighting instead of a turn on the bus
       { kind: '步行', meters: 100 }],
     meters: 400, seconds: 300
   });
-  assert.equal(at(route, point(20), 1000).cue, '步行 80 m · 乘927路');
-  assert.equal(at(route, point(170), 2000).cue, '927路 · 上海站下车');
-  assert.equal(at(route, point(250, 100), 3000).cue, '步行 50 m 至终点');
+  const walk = at(route, point(20), 1000);
+  assert.equal(walk.cue(zh), '步行 80 m · 乘927路');
+  assert.equal(walk.cue(new Localizer('zh-TW')), '步行 80 m · 搭乘927路');
+  const ride = at(route, point(170), 2000);
+  assert.equal(ride.cue(zh), '927路 · 上海站下车');
+  assert.equal(ride.cue(new Localizer('en')), '927路 · Get off at 上海站');
+  assert.equal(at(route, point(250, 100), 3000).cue(zh), '步行 50 m 至终点');
 });

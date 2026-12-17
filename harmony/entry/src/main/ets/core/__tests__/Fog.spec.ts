@@ -62,7 +62,7 @@ test('total area keeps square metre precision below one km² and after a single 
   const area = 241131329.4;
   assert.equal(areaText(area), '241.131329 km²');
   assert.equal(areaText(area + first.area), '241.131420 km²');
-  assert.equal(changeText(first.area), '91 m²');
+  assert.equal(changeText(first.area, 'zh-CN'), '91 m²');
   assert.notEqual(coverageText(area), coverageText(area + first.area));
   assert.equal(coverageText(0), '0%');
 });

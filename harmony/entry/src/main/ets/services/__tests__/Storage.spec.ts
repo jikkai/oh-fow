@@ -109,6 +109,7 @@ test('the primary preserves its blocks and preferences across creation, switchin
   original.save('keepScreenOn', '1');
   original.save('levelRing', '本次点阵');
   original.save('appearance', '深色');
+  original.save('language', 'en');
   original.snapshot();
   const flight = original.createDatabase('Flight');
   assert.equal(flight.blocks.size, 0);
@@ -122,6 +123,8 @@ test('the primary preserves its blocks and preferences across creation, switchin
   assert.equal(flight.value('keepScreenOn'), '1');
   assert.equal(flight.value('levelRing'), '本次点阵');
   assert.equal(flight.value('appearance'), '深色');
+  assert.equal(flight.value('language'), 'en');
+  flight.save('language', 'zh-TW');
   flight.save('appearance', '浅色');
   flight.save('levelRing', '仅等级');
   flight.save('keepScreenOn', '');
@@ -143,6 +146,7 @@ test('the primary preserves its blocks and preferences across creation, switchin
   assert.equal(main.value('keepScreenOn'), '');
   assert.equal(readRingMode(main.value('levelRing')), '仅等级');
   assert.equal(main.value('appearance'), '浅色');
+  assert.equal(main.value('language'), 'zh-TW');
   assert.deepEqual(main.blocks, tile(1));
   assert.equal(main.revision, revision);
   assert.equal(main.files().length, 1);

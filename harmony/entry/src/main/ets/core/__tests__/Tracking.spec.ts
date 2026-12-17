@@ -1,8 +1,11 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { reliable } from '../Fog';
+import { Localizer } from '../Localizer';
 import { satelliteReport, signalStrength } from '../Satellites';
 import { displayable, dockAccuracy, followZoom, locationSignal, motionReadings } from '../Tracking';
+
+const zh = new Localizer('zh-CN');
 
 test('following zooms in from the world view but keeps exact city and street zoom levels', () => {
   assert.equal(followZoom(9.99), 17);
@@ -36,8 +39,8 @@ test('network fixes stay separate even when satellite-only mode hides their accu
   assert.equal(signal.network?.precision, '16 m');
   assert.equal(signal.satellite, undefined);
   assert.equal(signal.level, 0);
-  assert.equal(dockAccuracy(signal, true), '');
-  assert.equal(dockAccuracy(locationSignal(fix, point.time, 'preview', false), false), '网络 ±16 m');
+  assert.equal(dockAccuracy(signal, true, zh), '');
+  assert.equal(dockAccuracy(locationSignal(fix, point.time, 'preview', false), false, zh), '网络 ±16 m');
 });
 
 function sky(strength: number, flags?: number[]) {
@@ -71,7 +74,7 @@ test('GNSS and RTK bars follow participating satellites, independently of accura
       locationSignal(fix, 11000, 'recording', true, sky(strength, [4, 4, 0])));
     assert.deepEqual(samples.map(sample => sample.level), [1, 2, 3, 4]);
     assert.ok(samples.every(sample => sample.satellite?.source === source && sample.satellite.precision === '7 m'));
-    assert.ok(samples.every(sample => !sample.network && !sample.other && dockAccuracy(sample, true) === source + ' ±7 m'));
+    assert.ok(samples.every(sample => !sample.network && !sample.other && dockAccuracy(sample, true, zh) === source + ' ±7 m'));
     const imprecise = locationSignal({ ...fix, accuracy: 70 }, 11000, 'recording', true, sky(41, [4, 4, 0]));
     assert.equal(imprecise.level, samples[3].level);
     assert.equal(imprecise.satellite?.precision, '70 m');
@@ -84,7 +87,7 @@ test('combined positioning follows the reported error even when GNSS signals are
       const samples = [4, 10, 10.1, 20, 20.1, 35, 35.1].map(accuracy =>
         locationSignal({ ...point, source, accuracy }, 11000, 'recording', false, report));
       assert.deepEqual(samples.map(sample => sample.level), [4, 4, 3, 3, 2, 2, 1]);
-      assert.equal(dockAccuracy(samples[0], false), (source || '来源未知') + ' ±4 m');
+      assert.equal(dockAccuracy(samples[0], false, zh), (source || '来源未知') + ' ±4 m');
       assert.match(samples[0].quality, /精度/);
     }
   }
@@ -100,7 +103,7 @@ test('satellite-only mode drops bars on a provider switch without dropping the n
     assert.equal(reading?.source, source || '未知');
     assert.equal(reading?.precision, '7 m');
     assert.equal(signal.satellite, undefined);
-    assert.equal(dockAccuracy(signal, true), '');
+    assert.equal(dockAccuracy(signal, true, zh), '');
   }
 });
 

@@ -5,6 +5,7 @@ import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
 import { comparison } from '../../core/Comparison';
 import { flatten, keyAt, WORLD } from '../../core/Fog';
+import { Localizer } from '../../core/Localizer';
 import { database, Storage } from './sqlite';
 
 const mapCommon = { DayNightMode: { DAY: 0, NIGHT: 1 }, MapType: { STANDARD: 1, SATELLITE: 2 } };
@@ -37,12 +38,13 @@ test('map startup distinguishes an unconfigured build from a service failure', t
   const messages: string[] = [];
   for (const metadata of [[], [{ name: 'client_id', value: '123' }]]) {
     const context = { currentHapModuleInfo: { metadata } };
-    const scene = new MapScene(context, store, 80, false, (message: string) => messages.push(message), noop, noop, noop);
+    const scene = new MapScene(context, store, 80, false, 'en', (message: string) => messages.push(message), noop, noop, noop);
     t.after(() => scene.destroy());
     scene.ready(new Error('Unavailable'), undefined);
   }
-  assert.match(messages[0], /未配置.*本机记录仍可使用/);
-  assert.match(messages[1], /网络或地图服务授权/);
+  const en = new Localizer('en');
+  assert.match(en.t(messages[0]), /not configured.*Local recording still works/);
+  assert.match(en.t(messages[1]), /connection or map service authorization/);
 });
 
 async function home(t: TestContext, initial = '') {
@@ -54,7 +56,7 @@ async function home(t: TestContext, initial = '') {
   const warnings: boolean[] = [];
   const status: string[] = [];
   const noop = () => {};
-  const scene = new MapScene({}, storage, 80, false, (message: string) => status.push(message), noop, noop, noop);
+  const scene = new MapScene({}, storage, 80, false, 'zh-CN', (message: string) => status.push(message), noop, noop, noop);
   scene.onCameraWarning = (visible: boolean) => warnings.push(visible);
   t.after(() => {
     scene.destroy();
@@ -62,7 +64,7 @@ async function home(t: TestContext, initial = '') {
   });
   const position = { target: { latitude: 31.5, longitude: 121.5 }, zoom: 10 };
   const controller = {
-    setLogoPadding: noop, setBuildingEnabled: noop, getEventManager: () => ({
+    setLanguage: t.mock.fn(), setLogoPadding: noop, setBuildingEnabled: noop, getEventManager: () => ({
       on: (name: string, action: () => void) => events.set(name, action)
     }), getDayNightMode: () => mapCommon.DayNightMode.DAY, isTrafficEnabled: () => false,
     setCustomMapStyle: async () => {}, getCameraPosition: () => position
@@ -76,6 +78,15 @@ async function home(t: TestContext, initial = '') {
   return { scene, position, controller, warnings, status, save, block, unblock,
     idle: () => events.get('cameraIdle')!(), read: () => JSON.parse(storage.value('camera') || 'null') };
 }
+
+test('changing languages updates the attached map without saving a new camera position', async t => {
+  const { scene, controller, save } = await home(t);
+  scene.setLanguage('zh-TW');
+  scene.setLanguage('en');
+  t.mock.timers.tick(1000);
+  assert.deepEqual(controller.setLanguage.mock.calls.map(call => call.arguments), [['zh-Hant'], ['en-Latn-US']]);
+  assert.equal(save.mock.callCount(), 0);
+});
 
 test('consecutive pans save only the last settled view and returning to it cancels a pending save', async t => {
   const { idle, read, position, save } = await home(t);
@@ -192,7 +203,7 @@ test('a comparison has an independent camera and phase changes leave the viewed 
     save: (name: string) => writes.push(name)
   };
   const noop = () => {};
-  const scene = new MapScene({}, store, 80, false, noop, noop, noop, noop, data);
+  const scene = new MapScene({}, store, 80, false, 'zh-TW', noop, noop, noop, noop, data);
   t.after(() => scene.destroy());
   const events = new Map<string, () => void>();
   scene.ready(null, {
@@ -214,7 +225,7 @@ test('appearance switches recolor the standard map without losing layers or chan
   const prefs = new Map([['traffic', '1'], ['transit', '1'], ['roadNames', '0']]);
   const store = { blocks: new Map(), value: (name: string) => prefs.get(name), save: (name: string, v: string) => prefs.set(name, v) };
   const noop = () => {};
-  const scene = new MapScene({}, store, 80, true, noop, noop, noop, noop);
+  const scene = new MapScene({}, store, 80, true, 'en', noop, noop, noop, noop);
   t.after(() => scene.destroy());
   let mode = mapCommon.DayNightMode.DAY;
   let type = mapCommon.MapType.STANDARD;

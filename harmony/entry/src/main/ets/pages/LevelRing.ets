@@ -3,9 +3,11 @@ import type { IRingProgress } from '../core/LevelProgress';
 import { accessibility } from '@kit.AccessibilityKit';
 import { formatLevelPercent } from '../core/Fog';
 import { DOTS, turnFill } from '../core/LevelProgress';
+import { Localizer } from '../core/Localizer';
 
 @Component
 export struct LevelRing {
+  @StorageProp('fowLanguage') l10n: Localizer = new Localizer();
   @Require @Prop @Watch('updateProgress') progress: IRingProgress = { mode: '本级放大', rank: 0, percent: 0, turns: 0 };
   detail: boolean = false;
   preview: boolean = false;
@@ -131,6 +133,6 @@ export struct LevelRing {
         .width(this.detail ? 51 : 23).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
         .textAlign(TextAlign.Center)
     }.width(this.detail ? 86 : 40).height(this.detail ? 86 : 40)
-      .accessibilityGroup(true).accessibilityText((this.detail ? '本级进度 ' : '等级 ') + this.title())
+      .accessibilityGroup(true).accessibilityText(this.l10n.t(this.detail ? '本级进度 {0}' : '等级 {0}', this.title()))
   }
 }

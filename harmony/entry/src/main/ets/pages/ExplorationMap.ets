@@ -3,10 +3,12 @@ import type { IAtlas, IDotMap, IDotPositions } from '../core/Atlas';
 import type { Storage } from '../services/Storage';
 import { atlas, COLUMNS, dotPositions, ROWS } from '../core/Atlas';
 import { areaText, coverageText } from '../core/Fog';
+import { Localizer } from '../core/Localizer';
 import { showNotice } from './Feedback';
 
 @Component
 export struct ExplorationMap {
+  @StorageProp('fowLanguage') l10n: Localizer = new Localizer();
   @Require store?: Storage;
   @Prop @Watch('onProgress') area: number = 0;
   @State focused: boolean = false;
@@ -22,7 +24,7 @@ export struct ExplorationMap {
     try {
       this.land = this.getUIContext().getHostContext()!.resourceManager.getRawFileContentSync('land.bin');
     } catch {
-      showNotice(this.getUIContext(), '点阵底图加载失败，仅显示探索足迹。');
+      showNotice(this.getUIContext(), this.l10n.t('点阵底图加载失败，仅显示探索足迹。'));
     }
   }
 
@@ -137,7 +139,7 @@ export struct ExplorationMap {
     Column() {
       Row({ space: 8 }) {
         Column({ space: 3 }) {
-          Text('探索面积').fontSize(14).fontColor('#C8DEFA')
+          Text(this.l10n.t('探索面积')).fontSize(14).fontColor('#C8DEFA')
           Text(areaText(this.area)).maxLines(1).minFontSize(16).maxFontSize(32)
             .fontWeight(FontWeight.Bold).fontColor(Color.White)
         }.alignItems(HorizontalAlign.Start).layoutWeight(1).accessibilityGroup(true)
@@ -146,19 +148,19 @@ export struct ExplorationMap {
             Row({ space: 5 }) {
               SymbolGlyph(this.focused ? $r('sys.symbol.arrow_down_right_and_arrow_up_left') : $r('sys.symbol.arrow_up_left_and_arrow_down_right'))
                 .fontSize(14).fontColor([Color.White])
-              Text(this.focused ? '查看全球' : '放大足迹').fontSize(13).fontColor(Color.White)
+              Text(this.focused ? this.l10n.t('查看全球') : this.l10n.t('放大足迹')).fontSize(13).fontColor(Color.White)
             }.padding({ left: 12, right: 12 })
           }.backgroundColor('#24FFFFFF').height(36).onClick(() => this.toggle())
         }
       }.width('100%').padding({ left: 4, right: 4 })
       Canvas(this.canvas).width('100%').aspectRatio(COLUMNS / ROWS).margin({ top: 16, bottom: 14 })
         .onReady(() => this.draw()).onClick(() => this.toggle())
-        .accessibilityText(this.focused ? '探索范围点阵图' : '全球探索点阵图')
+        .accessibilityText(this.focused ? this.l10n.t('探索范围点阵图') : this.l10n.t('全球探索点阵图'))
       Row({ space: 6 }) {
         Circle({ width: 8, height: 8 }).fill('#FFDC81')
-        Text('探索足迹').fontSize(13).fontColor('#D8EAFF')
+        Text(this.l10n.t('探索足迹')).fontSize(13).fontColor('#D8EAFF')
         Blank()
-        Text('全球覆盖率').fontSize(13).fontColor('#C8DEFA')
+        Text(this.l10n.t('全球覆盖率')).fontSize(13).fontColor('#C8DEFA')
         Text(coverageText(this.area)).fontWeight(FontWeight.Medium).fontColor(Color.White)
           .maxLines(1).minFontSize(10).maxFontSize(14)
       }.width('100%').padding({ left: 4, right: 4 })

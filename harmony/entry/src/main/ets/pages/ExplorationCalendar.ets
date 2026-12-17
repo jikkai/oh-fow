@@ -5,6 +5,7 @@ import type { ICalendarDay, IHistorySelection, IInterval } from '../core/Timelin
 import type { Storage } from '../services/Storage';
 import { MapComponent } from '@kit.MapKit';
 import { changeText } from '../core/Fog';
+import { Localizer } from '../core/Localizer';
 import { calendarDate, monthOf, monthTitle, shotDate, shotTime, snapshotInfo, Timeline } from '../core/Timeline';
 import { Backup } from '../services/Backup';
 import { MapScene } from '../services/MapScene';
@@ -15,6 +16,7 @@ type Endpoint = '基准' | '对照';
 
 @Component
 export struct ExplorationCalendar {
+  @StorageProp('fowLanguage') @Watch('languageChanged') l10n: Localizer = new Localizer();
   @Require store?: Storage;
   @Require paths: NavPathStack = new NavPathStack();
   quick?: IHistorySelection;
@@ -63,7 +65,7 @@ export struct ExplorationCalendar {
       if (i < 0) {
         this.undated = this.quick.files.find(file => file.name === this.quick!.name);
         if (this.undated) this.compare({ start: -1, end: this.timeline.current });
-        else this.error = '未找到这份快照。';
+        else this.error = this.l10n.t('未找到这份快照。');
       } else {
         this.select(this.timeline.select(i, this.quick.current));
         this.compare(this.interval);
@@ -92,6 +94,10 @@ export struct ExplorationCalendar {
     }
   }
 
+  private languageChanged(): void {
+    this.scene?.setLanguage(this.l10n.locale);
+  }
+
   private colors(): void {
     this.scene?.setDark(this.dark);
   }
@@ -102,17 +108,17 @@ export struct ExplorationCalendar {
   }
 
   private message(e: Error): string {
-    return /[\u4e00-\u9fa5]/.test(e.message) ? e.message : '读取快照失败，请检查文件或网络。';
+    return this.l10n.error(e.message, '读取快照失败，请检查文件或网络。');
   }
 
   private load(): void {
     if (this.busy) return;
     if (!this.store!.value('connected')) {
-      this.error = '连接 WebDAV 后可查看此库的历史快照。';
+      this.error = this.l10n.t('连接 WebDAV 后可查看此库的历史快照。');
       return;
     }
     const request = ++this.request;
-    this.busy = '正在读取备份历史';
+    this.busy = this.l10n.t('正在读取备份历史');
     this.backup!.history().then((files: IFile[]) => {
       if (this.request !== request) return;
       this.timeline = new Timeline(files);
@@ -124,7 +130,7 @@ export struct ExplorationCalendar {
       this.direct = false;
       this.error = '';
       if (this.timeline.current) this.select(this.timeline.select(this.timeline.current - 1));
-      else this.error = files.length ? '快照缺少日期，请从备份历史选择文件。' : '此库暂无 WebDAV 快照。';
+      else this.error = files.length ? this.l10n.t('快照缺少日期，请从备份历史选择文件。') : this.l10n.t('此库暂无 WebDAV 快照。');
     }).catch((e: Error) => {
       if (request !== this.request) return;
       if (this.days.length) showNotice(this.getUIContext(), this.message(e));
@@ -152,7 +158,7 @@ export struct ExplorationCalendar {
     try {
       if (this.editing) this.select(this.timeline.edit(this.interval, this.editing, index));
       else this.select(this.timeline.select(index));
-    } catch (e) { showNotice(this.getUIContext(), (e as Error).message); }
+    } catch (e) { showNotice(this.getUIContext(), this.message(e as Error)); }
   }
 
   private pickDay(day: ICalendarDay): void {
@@ -207,7 +213,7 @@ export struct ExplorationCalendar {
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       if (index === this.interval.start || index === this.interval.end) {
-        Text(index === this.interval.start ? '基准' : '对照').fontSize(13).fontColor($r('app.color.blue'))
+        Text(index === this.interval.start ? this.l10n.t('基准') : this.l10n.t('对照')).fontSize(13).fontColor($r('app.color.blue'))
       }
       if (!this.unavailable(index)) {
         SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(12).fontColor([$r('app.color.muted')])
@@ -222,12 +228,12 @@ export struct ExplorationCalendar {
 
   @Builder
   private monthChoice(month: number) {
-    Text((month % 12 + 1) + '月').fontSize(16).fontWeight(this.month === month ? FontWeight.Bold : FontWeight.Medium)
+    Text(monthTitle(month, this.l10n, false)).fontSize(16).fontWeight(this.month === month ? FontWeight.Bold : FontWeight.Medium)
       .fontColor(this.month === month ? $r('app.color.blue') : $r('app.color.ink')).textAlign(TextAlign.Center)
       .backgroundColor(this.month === month ? $r('app.color.soft') : Color.Transparent).borderRadius(12)
       .height(44).layoutWeight(1).opacity(this.timeline.months.includes(month) ? 1 : 0.28)
       .enabled(this.timeline.months.includes(month)).accessibilitySelected(this.month === month)
-      .accessibilityText(monthTitle(month))
+      .accessibilityText(monthTitle(month, this.l10n))
       .onClick(() => {
         this.picking = false;
         this.showMonth(month);
@@ -238,8 +244,8 @@ export struct ExplorationCalendar {
   private picker() {
     Column() {
       SheetHeading({
-        title: this.choices.length ? shotDate(this.time(this.choices[0]), true) : '选择月份',
-        detail: !this.choices.length ? '' : this.editing ? '选择' + this.editing : this.choices.length + ' 份快照',
+        title: this.choices.length ? shotDate(this.time(this.choices[0]), this.l10n, true) : this.l10n.t('选择月份'),
+        detail: !this.choices.length ? '' : this.editing ? this.l10n.t(this.editing === '基准' ? '选择基准' : '选择对照') : this.l10n.t('{0} 份快照', this.choices.length),
         close: () => { this.picking = false; }
       })
       Scroll() {
@@ -251,7 +257,7 @@ export struct ExplorationCalendar {
           } else {
             ForEach(this.timeline.years, (year: number) => {
               Column() {
-                Text(year + ' 年').fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+                Text(this.l10n.t('{0} 年', year)).fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
                   .height(36).padding({ left: 6 })
                 ForEach([0, 4, 8], (start: number) => {
                   Row({ space: 4 }) {
@@ -270,7 +276,7 @@ export struct ExplorationCalendar {
         Button({ type: ButtonType.Normal }) {
           Row({ space: 8 }) {
             SymbolGlyph($r('sys.symbol.arrow_left_arrow_right')).fontSize(16).fontColor([$r('app.color.blue')])
-            Text('对比当天首末两份').fontSize(15).fontWeight(FontWeight.Medium).fontColor($r('app.color.blue'))
+            Text(this.l10n.t('对比当天首末两份')).fontSize(15).fontWeight(FontWeight.Medium).fontColor($r('app.color.blue'))
           }
         }.width('90%').height(46).borderRadius(16).margin({ top: 12 }).backgroundColor($r('app.color.soft'))
         .onClick(() => {
@@ -293,9 +299,9 @@ export struct ExplorationCalendar {
     const end = this.timeline.files[pair.end];
     if (!first) return;
     const request = ++this.request;
-    this.busy = '正在读取快照';
+    this.busy = this.l10n.t('正在读取快照');
     this.backup!.compare(first.name, end?.name, this.target, this.directory, (label: string) => {
-      if (this.request === request) this.busy = label;
+      if (this.request === request) this.busy = this.l10n.t(label);
     }).then((data: IComparison) => {
       if (this.request !== request) return;
       this.select(pair);
@@ -305,13 +311,13 @@ export struct ExplorationCalendar {
       this.removed = data.removed;
       this.data = data;
       if (!this.scene) {
-        this.scene = new MapScene(this.ctx, this.store!, 0, this.dark,
+        this.scene = new MapScene(this.ctx, this.store!, 0, this.dark, this.l10n.locale,
           (message: string) => {
-            if (message && this.viewing && !this.closed) showNotice(this.getUIContext(), message, 176);
+            if (message && this.viewing && !this.closed) showNotice(this.getUIContext(), this.l10n.t(message), 176);
           }, () => {}, () => {}, () => {}, data);
       } else this.scene.showChanges(data, this.phase, this.filter);
       this.viewing = true;
-      if (!data.added && !data.removed) showNotice(this.getUIContext(), '两个时间点的探索区域相同。', 176);
+      if (!data.added && !data.removed) showNotice(this.getUIContext(), this.l10n.t('两个时间点的探索区域相同。'), 176);
     }).catch((e: Error) => {
       if (request !== this.request) return;
       showNotice(this.getUIContext(), this.message(e), this.viewing ? 176 : 76);
@@ -374,7 +380,7 @@ export struct ExplorationCalendar {
       }
     }.layoutWeight(1).height(44).accessibilityGroup(true)
     .accessibilityLevel(day.indices.length ? 'yes' : 'no')
-    .accessibilityText(day.number + '日，' + day.indices.length + '份快照')
+    .accessibilityText(this.l10n.t('{0}日，{1}', day.number, this.l10n.t('{0} 份快照', day.indices.length)))
     .accessibilitySelected(this.isStart(day) || this.isEnd(day))
     .onClick(() => this.pickDay(day))
   }
@@ -387,26 +393,26 @@ export struct ExplorationCalendar {
     }.width(42).height(42).backgroundColor(Color.Transparent)
     .enabled(this.month + step >= this.timeline.months[0] &&
       this.month + step <= Math.max(this.timeline.months[this.timeline.months.length - 1], monthOf(Date.now())))
-    .accessibilityText(step < 0 ? '上个月' : '下个月').onClick(() => this.showMonth(this.month + step))
+    .accessibilityText(step < 0 ? this.l10n.t('上个月') : this.l10n.t('下个月')).onClick(() => this.showMonth(this.month + step))
   }
 
   @Builder
   private monthGrid() {
     Row() {
       Row({ space: 8 }) {
-        Text(monthTitle(this.month)).fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+        Text(monthTitle(this.month, this.l10n)).maxLines(1).minFontSize(15).maxFontSize(20).flexShrink(1).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
         SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(12).fontColor([$r('app.color.muted')])
-      }.height(44).accessibilityGroup(true).onClick(() => this.pickMonth())
+      }.height(44).flexShrink(1).accessibilityGroup(true).onClick(() => this.pickMonth())
       Blank()
       if (this.month !== monthOf(Date.now())) {
-        Button('本月').height(42).fontSize(14).fontColor($r('app.color.blue')).backgroundColor(Color.Transparent)
+        Button(this.l10n.t('本月')).height(42).padding({ left: 8, right: 8 }).fontSize(14).fontColor($r('app.color.blue')).backgroundColor(Color.Transparent)
           .onClick(() => this.showMonth(monthOf(Date.now())))
       }
       this.monthStep(-1)
       this.monthStep(1)
     }.width('100%').padding({ left: 10 })
     Row() {
-      ForEach(['一', '二', '三', '四', '五', '六', '日'], (name: string) => {
+      ForEach([this.l10n.t('一'), this.l10n.t('二'), this.l10n.t('三'), this.l10n.t('四'), this.l10n.t('五'), this.l10n.t('六'), this.l10n.t('日')], (name: string) => {
         Text(name).layoutWeight(1).textAlign(TextAlign.Center).height(32).fontSize(13).fontColor($r('app.color.muted'))
       })
     }.width('100%')
@@ -421,14 +427,14 @@ export struct ExplorationCalendar {
     })
     Row({ space: 5 }) {
       Circle().width(4).height(4).fill($r('app.color.blue'))
-      Text('单份').fontSize(12).fontColor($r('app.color.muted')).margin({ right: 8 })
+      Text(this.l10n.t('单份')).fontSize(12).fontColor($r('app.color.muted')).margin({ right: 8 })
       Row({ space: 2 }) {
         Circle().width(4).height(4).fill($r('app.color.blue'))
         Circle().width(4).height(4).fill($r('app.color.blue'))
       }
-      Text('多份').fontSize(12).fontColor($r('app.color.muted'))
+      Text(this.l10n.t('多份')).fontSize(12).fontColor($r('app.color.muted'))
       Blank()
-      Text('WebDAV · ' + this.days.reduce((total: number, day: ICalendarDay) => total + day.indices.length, 0) + ' 份快照')
+      Text('WebDAV · ' + this.l10n.t('{0} 份快照', this.days.reduce((total: number, day: ICalendarDay) => total + day.indices.length, 0)))
         .fontSize(12).fontColor($r('app.color.muted'))
     }.width('100%').height(38).padding({ left: 10, right: 10 })
   }
@@ -440,8 +446,8 @@ export struct ExplorationCalendar {
   private dateLabel(side: Endpoint): string {
     const index = this.index(side);
     const time = this.time(index);
-    return time ? shotDate(time, new Date(time).getFullYear() !== new Date().getFullYear()) :
-      index === -1 ? '日期未知' : '当前地图';
+    return time ? shotDate(time, this.l10n, new Date(time).getFullYear() !== new Date().getFullYear()) :
+      index === -1 ? this.l10n.t('日期未知') : this.l10n.t('当前地图');
   }
 
   @Builder
@@ -449,11 +455,11 @@ export struct ExplorationCalendar {
     Row({ space: 10 }) {
       Circle().width(11).height(11).stroke($r('app.color.blue')).strokeWidth(1.8)
         .fill(side === '基准' ? Color.Transparent : $r('app.color.blue'))
-      Text(side).fontSize(13).fontColor(this.editing === side ? $r('app.color.blue') : $r('app.color.muted'))
+      Text(this.l10n.t(side)).fontSize(13).fontColor(this.editing === side ? $r('app.color.blue') : $r('app.color.muted'))
       Text(this.dateLabel(side) + '  ' + shotTime(this.time(this.index(side)), true))
         .maxLines(1).minFontSize(11).maxFontSize(16).layoutWeight(1).fontWeight(FontWeight.Medium)
         .fontColor(this.editing === side ? $r('app.color.blue') : $r('app.color.ink'))
-      Text(this.timeline.files[this.index(side)]?.name.slice(-4).toUpperCase() ?? '本机')
+      Text(this.timeline.files[this.index(side)]?.name.slice(-4).toUpperCase() ?? this.l10n.t('本机'))
         .fontSize(12).fontColor($r('app.color.muted'))
       if (this.timeline.current > 1) {
         SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(12).fontColor([$r('app.color.muted')])
@@ -467,12 +473,12 @@ export struct ExplorationCalendar {
     Column() {
       Divider().color($r('app.color.separator'))
       Row() {
-        Text(this.editing ? '选择' + this.editing + '快照' : '对比区间').fontWeight(FontWeight.Medium)
+        Text(this.editing ? this.l10n.t(this.editing === '基准' ? '选择基准快照' : '选择对照快照') : this.l10n.t('对比区间')).fontWeight(FontWeight.Medium)
           .fontSize(16).fontColor($r('app.color.ink'))
         Blank()
         if (this.editing || this.timeline.current > 1) {
-          Text(this.editing ? '取消选择' : this.interval.end === this.timeline.current ? '改用快照' : '与当前地图对比')
-            .fontSize(14).fontColor($r('app.color.blue')).height(44)
+          Text(this.editing ? this.l10n.t('取消选择') : this.interval.end === this.timeline.current ? this.l10n.t('改用快照') : this.l10n.t('与当前地图对比'))
+            .maxLines(1).minFontSize(12).maxFontSize(14).flexShrink(1).fontColor($r('app.color.blue')).height(44)
             .onClick(() => {
               if (this.editing) this.editing = '';
               else if (this.interval.end === this.timeline.current) this.edit('对照');
@@ -483,7 +489,7 @@ export struct ExplorationCalendar {
       this.endpoint('基准')
       this.endpoint('对照')
     }.width('100%').padding({ left: 10, right: 10, top: 8 })
-    Button('查看地图差异').width('96%').height(46).margin({ top: 18, bottom: 12 })
+    Button(this.l10n.t('查看地图差异')).width('96%').height(46).margin({ top: 18, bottom: 12 })
       .fontSize(16).fontWeight(FontWeight.Medium).fontColor(Color.White).backgroundColor('#0061D9')
       .enabled(!this.editing).onClick(() => this.compare(this.interval))
   }
@@ -494,8 +500,8 @@ export struct ExplorationCalendar {
       Row({ space: 10 }) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(18).fontColor([$r('app.color.ink')])
-        }.width(40).height(40).backgroundColor($r('app.color.canvas')).accessibilityText('返回').onClick(() => this.back())
-        Text('探索日历').fontSize(21).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+        }.width(40).height(40).backgroundColor($r('app.color.canvas')).accessibilityText(this.l10n.t('返回')).onClick(() => this.back())
+        Text(this.l10n.t('探索日历')).maxLines(1).minFontSize(16).maxFontSize(21).flexShrink(1).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
         Blank()
         Text(this.database).fontSize(14).fontColor($r('app.color.muted')).constraintSize({ maxWidth: '32%' })
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -503,7 +509,7 @@ export struct ExplorationCalendar {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(17).fontColor([$r('app.color.blue')])
           }.width(40).height(40).backgroundColor(Color.Transparent).enabled(!this.busy)
-          .accessibilityText('刷新快照').onClick(() => this.load())
+          .accessibilityText(this.l10n.t('刷新快照')).onClick(() => this.load())
         }
       }.width('100%').height(58).padding({ left: 14, right: 12 })
       Scroll() {
@@ -515,10 +521,10 @@ export struct ExplorationCalendar {
             Text(this.error).fontSize(15).fontColor($r('app.color.muted')).textAlign(TextAlign.Center)
               .padding({ top: 60, bottom: 20, left: 12, right: 12 })
             Row({ space: 12 }) {
-              Button('存档与备份').height(44).fontSize(15).backgroundColor($r('app.color.soft')).fontColor($r('app.color.blue'))
+              Button(this.l10n.t('存档与备份')).height(44).fontSize(15).backgroundColor($r('app.color.soft')).fontColor($r('app.color.blue'))
                 .onClick(() => { this.paths.replacePath({ name: '存档与备份' }); })
               if (this.store!.value('connected')) {
-                Button('刷新').fontSize(15).height(44).backgroundColor('#0061D9').fontColor(Color.White)
+                Button(this.l10n.t('刷新')).fontSize(15).height(44).backgroundColor('#0061D9').fontColor(Color.White)
                   .onClick(() => this.load())
               }
             }
@@ -542,8 +548,8 @@ export struct ExplorationCalendar {
   }
 
   private layerTitle(phase: MapPhase): string {
-    if (this.interval.end !== this.timeline.current || phase === '差异') return phase;
-    return phase === '之前' ? '快照' : '当前';
+    if (this.interval.end !== this.timeline.current || phase === '差异') return this.l10n.t(phase);
+    return phase === '之前' ? this.l10n.t('快照') : this.l10n.t('当前');
   }
 
   @Builder
@@ -564,7 +570,7 @@ export struct ExplorationCalendar {
       Text(this.dateLabel(side)).maxLines(1).fontWeight(FontWeight.Medium).minFontSize(10).maxFontSize(15)
         .fontColor($r('app.color.ink'))
       Text(this.time(this.index(side)) ? shotTime(this.time(this.index(side)), true) :
-        this.index(side) === -1 ? this.undated?.name : '本机')
+        this.index(side) === -1 ? this.undated?.name : this.l10n.t('本机'))
         .fontSize(12).fontColor($r('app.color.muted')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
     }.layoutWeight(1).accessibilityGroup(true)
   }
@@ -576,13 +582,13 @@ export struct ExplorationCalendar {
         .fontSize(16).fontColor([$r('app.color.ink')])
     }.width(44).height(44).backgroundColor(Color.Transparent)
     .enabled(!this.busy && !this.undated && !!this.timeline.shift(this.interval, direction))
-    .accessibilityText(direction < 0 ? '上一个区间' : '下一个区间').onClick(() => this.step(direction))
+    .accessibilityText(direction < 0 ? this.l10n.t('上一个区间') : this.l10n.t('下一个区间')).onClick(() => this.step(direction))
   }
 
   private metricValue(kind: ChangeFilter): string {
     const n = kind === '新增' ? this.added : kind === '减少' ? -this.removed : this.added - this.removed;
     if (Math.abs(n) < 0.001) return '0 m²';
-    return (n > 0 ? '+' : '−') + (Math.abs(n) < 1 ? Math.abs(n).toFixed(2) + ' m²' : changeText(Math.abs(n)));
+    return (n > 0 ? '+' : '−') + (Math.abs(n) < 1 ? Math.abs(n).toFixed(2) + ' m²' : changeText(Math.abs(n), this.l10n.locale));
   }
 
   private color(kind: ChangeFilter): ResourceColor {
@@ -604,7 +610,7 @@ export struct ExplorationCalendar {
             })
           }
         }
-        Text(kind === '全部' ? '净变化' : kind).fontSize(13).fontColor($r('app.color.muted'))
+        Text(kind === '全部' ? this.l10n.t('净变化') : this.l10n.t(kind)).fontSize(13).fontColor($r('app.color.muted'))
       }
       Text(this.metricValue(kind)).maxLines(1).minFontSize(10).maxFontSize(19)
         .height(24).fontWeight(FontWeight.Bold).fontColor(this.color(kind)).width('100%')
@@ -613,7 +619,7 @@ export struct ExplorationCalendar {
     .opacity(kind === '全部' || this.filter === '全部' || kind === this.filter ? 1 : 0.48)
     .onClick(() => {
       if ((kind === '新增' && !this.added) || (kind === '减少' && !this.removed)) {
-        showNotice(this.getUIContext(), '此区间没有' + kind + '区域。', 176);
+        showNotice(this.getUIContext(), this.l10n.t(kind === '新增' ? '此区间没有新增区域。' : '此区间没有减少区域。'), 176);
       } else this.showLayer('差异', this.filter === kind ? '全部' : kind);
     })
   }
@@ -624,8 +630,8 @@ export struct ExplorationCalendar {
       Row({ space: 10 }) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(18).fontColor([$r('app.color.ink')])
-        }.width(40).height(40).backgroundColor($r('app.color.canvas')).accessibilityText('返回').onClick(() => this.back())
-        Text('地图差异').maxLines(1).minFontSize(14).maxFontSize(20).fontWeight(FontWeight.Bold)
+        }.width(40).height(40).backgroundColor($r('app.color.canvas')).accessibilityText(this.l10n.t('返回')).onClick(() => this.back())
+        Text(this.l10n.t('地图差异')).maxLines(1).minFontSize(14).maxFontSize(20).fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.ink')).layoutWeight(1)
         Row() {
           this.layerButton('之前')
@@ -643,7 +649,7 @@ export struct ExplorationCalendar {
             SymbolGlyph($r('sys.symbol.arrow_right')).fontSize(14).fontColor([$r('app.color.muted')])
             this.stamp('对照')
           }.layoutWeight(1).height(52).accessibilityGroup(true)
-          .accessibilityDescription(this.undated ? '' : '更换对比日期').onClick(() => this.editDates())
+          .accessibilityDescription(this.undated ? '' : this.l10n.t('更换对比日期')).onClick(() => this.editDates())
           this.stepButton(1)
         }.width('100%').height(60).padding({ left: 6, right: 6 })
         Divider().color($r('app.color.separator')).width('90%')

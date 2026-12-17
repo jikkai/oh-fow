@@ -1,4 +1,5 @@
 import type { IFile } from './Archive';
+import type { Localizer } from './Localizer';
 
 export interface IInterval {
   start: number;
@@ -24,18 +25,21 @@ export function monthOf(time: number): number {
   return date.getFullYear() * 12 + date.getMonth();
 }
 
-export function monthTitle(month: number): string {
-  return Math.floor(month / 12) + ' 年 ' + (month % 12 + 1) + ' 月';
+export function monthTitle(month: number, l10n: Localizer, year: boolean = true): string {
+  const date = new Date(Math.floor(month / 12), month % 12, 1);
+  if (!year) return date.toLocaleDateString(l10n.locale, { month: 'short' });
+  return date.toLocaleDateString(l10n.locale, { month: 'short', year: 'numeric' });
 }
 
 export function calendarDate(time: number): number {
   return monthOf(time) * 32 + new Date(time).getDate();
 }
 
-export function shotDate(time: number, year: boolean = false): string {
-  if (!time) return '日期未知';
+export function shotDate(time: number, l10n: Localizer, year: boolean = false): string {
+  if (!time) return l10n.t('日期未知');
   const d = new Date(time);
-  return (year ? d.getFullYear() + '年' : '') + (d.getMonth() + 1) + '月' + d.getDate() + '日';
+  if (year) return d.toLocaleDateString(l10n.locale, { year: 'numeric', month: 'short', day: 'numeric' });
+  return d.toLocaleDateString(l10n.locale, { month: 'short', day: 'numeric' });
 }
 
 export function shotTime(time: number, seconds: boolean = false): string {

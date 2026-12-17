@@ -1,4 +1,5 @@
 import type { IFix, IPoint } from './Fog';
+import type { Localizer } from './Localizer';
 import type { IRoute } from './Route';
 import { distance, reliable } from './Fog';
 import { displayable } from './Tracking';
@@ -7,7 +8,7 @@ type GuideState = '等待定位' | '等待精准定位' | '前往路线' | '偏�
 
 export interface IGuidance {
   state: GuideState;
-  cue: string;
+  cue: (l10n: Localizer) => string;
   meters: number;
   seconds: number;
   fraction: number;
@@ -41,11 +42,12 @@ export function routeLength(meters: number): string {
   return meters < 1000 ? Math.round(meters) + ' m' : (meters / 1000).toFixed(2) + ' km';
 }
 
-export function routeTime(seconds: number): string {
+export function routeTime(seconds: number, l10n: Localizer): string {
   const minutes = Math.ceil(seconds / 60);
   if (!minutes) return '';
-  if (minutes < 60) return minutes + ' 分钟';
-  return Math.floor(minutes / 60) + ' 小时' + (minutes % 60 ? ' ' + minutes % 60 + ' 分' : '');
+  if (minutes < 60) return l10n.t('{0} 分钟', minutes);
+  return minutes % 60 ? l10n.t('{0} 小时 {1} 分', Math.floor(minutes / 60), minutes % 60) :
+    l10n.t('{0} 小时', Math.floor(minutes / 60));
 }
 
 function wrap(degrees: number): number {
@@ -56,11 +58,12 @@ function direction(dx: number, dy: number): number {
   return Math.atan2(dx, dy) * 180 / Math.PI;
 }
 
-function towards(position: IPoint, target: IPoint): string {
+function towards(position: IPoint, target: IPoint): (l10n: Localizer) => string {
   const scale = Math.cos((position.latitude + target.latitude) * Math.PI / 360);
   const angle = direction(wrap(target.longitude - position.longitude) * scale, target.latitude - position.latitude);
   const compass = ['北', '东北', '东', '东南', '南', '西南', '西', '西北'][Math.round(angle / 45 + 8) % 8];
-  return '向' + compass + ' ' + routeLength(distance(position, target));
+  const length = routeLength(distance(position, target));
+  return (l10n: Localizer) => l10n.t('向{0} {1}', l10n.t(compass), length);
 }
 
 // Both the route and the position must be in Map Kit's display coordinates.
@@ -107,7 +110,7 @@ export class RouteGuidance {
     if (!this.length) throw new Error('路线缺少有效路段，请重新规划。');
   }
 
-  private result(state: GuideState, cue: string = ''): IGuidance {
+  private result(state: GuideState, cue: (l10n: Localizer) => string = () => ''): IGuidance {
     const fraction = this.arrived ? 1 : (this.match?.along ?? 0) / this.length;
     return { state, cue, fraction, meters: this.route.meters * (1 - fraction), seconds: this.route.seconds * (1 - fraction) };
   }
@@ -171,14 +174,20 @@ export class RouteGuidance {
       const current = this.route.transit[this.match.segment];
       const next = this.route.transit[this.match.segment + 1];
       const left = routeLength(Math.max(0, this.segmentEnds[this.match.segment] - this.match.along));
-      const cue = current.kind === '公交' ?
-        (current.line || '公交') + ' · ' + (current.to ? current.to + '下车' : left + ' 后下车') :
-        '步行 ' + left + (next?.kind === '公交' ? ' · 乘' + (next.line || '公交') : next ? ' 至途经点' : ' 至终点');
-      return this.result('沿线行进', cue);
+      return this.result('沿线行进', (l10n: Localizer) => {
+        if (current.kind === '公交') {
+          const stop = current.to ? l10n.t('{0}下车', current.to) : l10n.t('{0} 后下车', left);
+          return (current.line || l10n.t('公交')) + ' · ' + stop;
+        }
+        if (next?.kind === '公交') return l10n.t('步行 {0} · 乘{1}', left, next.line || l10n.t('公交'));
+        return l10n.t(next ? '步行 {0} 至途经点' : '步行 {0} 至终点', left);
+      });
     }
     const next = this.cues.find(item => item.offset > this.match!.along + 2);
-    const cue = next ? routeLength(next.offset - this.match.along) + ' 后' + next.action :
-      remaining > threshold ? '沿线前往终点' : '接近终点';
-    return this.result('沿线行进', cue);
+    if (next) {
+      const length = routeLength(next.offset - this.match.along);
+      return this.result('沿线行进', (l10n: Localizer) => l10n.t('{0} 后{1}', length, l10n.t(next.action)));
+    }
+    return this.result('沿线行进', (l10n: Localizer) => l10n.t(remaining > threshold ? '沿线前往终点' : '接近终点'));
   }
 }

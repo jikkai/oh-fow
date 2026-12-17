@@ -1,4 +1,5 @@
 import type { IConstellation, ISatellite, ISky } from '../core/Satellites';
+import { Localizer } from '../core/Localizer';
 import { constellations, skyProfile, visibleInSky } from '../core/Satellites';
 import { SheetHeading } from './SheetHeading';
 
@@ -8,6 +9,7 @@ const CHART_HEIGHT = 150;
 
 @Component
 export struct SatelliteChart {
+  @StorageProp('fowLanguage') l10n: Localizer = new Localizer();
   @Require @Prop @Watch('refresh') sky: ISky = { time: 0, total: 0, satellites: [] };
   @StorageLink('navigationHeight') bottom: number = 0;
   @State groups: IConstellation[] = [];
@@ -148,11 +150,11 @@ export struct SatelliteChart {
   private keyRow() {
     Row({ space: 12 }) {
       if (this.sky.satellites.some((sat: ISatellite) => sat.used !== undefined)) {
-        this.legend('参与定位', true)
-        this.legend('未参与', false)
+        this.legend(this.l10n.t('参与定位'), true)
+        this.legend(this.l10n.t('未参与'), false)
       }
       if (this.sky.satellites.some((sat: ISatellite) => sat.used === undefined)) {
-        this.legend('状态未知')
+        this.legend(this.l10n.t('状态未知'))
       }
     }
   }
@@ -227,7 +229,7 @@ export struct SatelliteChart {
   @Builder
   private filter(name: string) {
     Column({ space: 6 }) {
-      Text(name || '全部').fontSize(14).fontWeight(this.system === name ? FontWeight.Bold : FontWeight.Medium)
+      Text(this.l10n.t(name || '全部')).fontSize(14).fontWeight(this.system === name ? FontWeight.Bold : FontWeight.Medium)
         .fontColor(this.system === name ? $r('app.color.ink') : $r('app.color.muted'))
       Row().width(18).height(3).borderRadius(2).backgroundColor(this.system === name ? '#FFC84A' : Color.Transparent)
     }.padding({ top: 12, bottom: 5, left: 10, right: 10 }).accessibilityGroup(true)
@@ -252,7 +254,7 @@ export struct SatelliteChart {
     Row({ space: 6 }) {
       Row({ space: 6 }) {
         Circle({ width: 8, height: 8 }).fill(this.dotColor(sat.used)).stroke(SKY_BLUE).strokeWidth(0.6)
-        Text(sat.constellation).fontColor($r('app.color.muted')).maxLines(1).minFontSize(10).maxFontSize(13).flexShrink(1)
+        Text(this.l10n.t(sat.constellation)).fontColor($r('app.color.muted')).maxLines(1).minFontSize(10).maxFontSize(13).flexShrink(1)
         Text(String(sat.id)).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink')).fontSize(15)
           .fontFeature('tnum 1')
       }.width('34%')
@@ -264,10 +266,10 @@ export struct SatelliteChart {
     }.width('100%').height(38).padding({ left: 22, right: 22 })
     .backgroundColor(this.selected === this.satelliteKey(sat) ? $r('app.color.soft') : Color.Transparent)
     .accessibilityGroup(true).accessibilitySelected(this.selected === this.satelliteKey(sat))
-    .accessibilityText(sat.constellation + ' 卫星 ' + sat.id +
-      (sat.used === undefined ? '，参与状态未知' : sat.used ? '，参与定位' : '，未参与') +
-      (visibleInSky(sat) ? '，方位角 ' + Math.round(sat.azimuth) + '°，仰角 ' + Math.round(sat.elevation) + '°' : '') +
-      (sat.cn0 === undefined ? '' : '，载噪比 ' + sat.cn0.toFixed(1) + ' dB-Hz'))
+    .accessibilityText(this.l10n.t('{0} 卫星 {1}', this.l10n.t(sat.constellation), sat.id) +
+      (sat.used === undefined ? this.l10n.t('，参与状态未知') : sat.used ? this.l10n.t('，参与定位') : this.l10n.t('，未参与')) +
+      (visibleInSky(sat) ? this.l10n.t('，方位角 {0}°，仰角 {1}°', Math.round(sat.azimuth), Math.round(sat.elevation)) : '') +
+      (sat.cn0 === undefined ? '' : this.l10n.t('，载噪比 {0} dB-Hz', sat.cn0.toFixed(1))))
     .onClick(() => {
       if (!visibleInSky(sat)) return;
       this.selected = this.selected === this.satelliteKey(sat) ? '' : this.satelliteKey(sat);
@@ -279,16 +281,16 @@ export struct SatelliteChart {
   private details() {
     Column() {
       SheetHeading({
-        title: '卫星明细',
-        detail: this.sky.used === undefined ? this.sky.total + ' 颗可见' :
-          this.sky.used + ' 颗参与 · ' + this.sky.total + ' 颗可见',
+        title: this.l10n.t('卫星明细'),
+        detail: this.sky.used === undefined ? this.l10n.t('{0} 颗可见', this.sky.total) :
+          this.l10n.t('{0} 颗参与 · {1} 颗可见', this.sky.used, this.sky.total),
         close: () => { this.expanded = false; }
       })
       if (this.sky.satellites.some((sat: ISatellite) => visibleInSky(sat))) {
         Canvas(this.profile).width('calc(100% - 36vp)').height('22%').constraintSize({ minHeight: 78, maxHeight: 118 })
           .linearGradient({ angle: 150, colors: [['#124994', 0], ['#092A5A', 0.55], ['#091E3E', 1]] })
           .borderRadius(16).clip(true).onReady(() => this.drawProfile())
-          .accessibilityText('卫星分布，横向为方位角，纵向为仰角')
+          .accessibilityText(this.l10n.t('卫星分布，横向为方位角，纵向为仰角'))
       }
       Row() {
         this.keyRow()
@@ -302,11 +304,11 @@ export struct SatelliteChart {
         }.padding({ left: 12, right: 12 })
       }.width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).align(Alignment.Start)
       Row({ space: 6 }) {
-        Text('卫星编号').fontColor($r('app.color.muted')).fontSize(12).width('34%')
-        this.columnValue('方位角', true)
-        this.columnValue('仰角', true)
+        Text(this.l10n.t('卫星编号')).fontColor($r('app.color.muted')).fontSize(12).width('34%')
+        this.columnValue(this.l10n.t('方位角'), true)
+        this.columnValue(this.l10n.t('仰角'), true)
         if (this.hasSignalReadings) {
-          this.columnValue('载噪比 dB-Hz', true)
+          this.columnValue(this.l10n.t('载噪比 dB-Hz'), true)
         }
       }.width('100%').height(32).padding({ left: 22, right: 22 }).backgroundColor($r('app.color.canvas'))
       Scroll(this.rows) {
@@ -327,7 +329,7 @@ export struct SatelliteChart {
   private constellation(group: IConstellation) {
     Column({ space: 5 }) {
       Row({ space: 5 }) {
-        Text(group.name).fontColor($r('app.color.ink')).fontWeight(FontWeight.Medium)
+        Text(this.l10n.t(group.name)).fontColor($r('app.color.ink')).fontWeight(FontWeight.Medium)
           .maxLines(1).minFontSize(9).maxFontSize(12).flexShrink(1)
         Text(String(group.satellites.length)).fontColor($r('app.color.muted')).fontSize(12)
       }
@@ -339,8 +341,8 @@ export struct SatelliteChart {
         }, (sat: ISatellite, index: number) => index + ':' + sat.id)
       }.constraintSize({ maxWidth: 84 })
     }.width('50%').height(this.groups.length > 6 ? 38 : 50).alignItems(HorizontalAlign.Start)
-    .accessibilityGroup(true).accessibilityText(group.name + ' ' + group.satellites.length + ' 颗' +
-      (group.used === undefined ? '' : '，参与定位 ' + group.used + ' 颗'))
+    .accessibilityGroup(true).accessibilityText(this.l10n.t(group.name) + ' ' + this.l10n.t('{0} 颗', group.satellites.length) +
+      (group.used === undefined ? '' : this.l10n.t('，参与定位 {0} 颗', group.used)))
   }
 
   build() {
@@ -353,7 +355,7 @@ export struct SatelliteChart {
           this.compassLabel('W', Alignment.Start)
           this.compassLabel('E', Alignment.End)
         }.width('41%').aspectRatio(1).constraintSize({ maxWidth: CHART_HEIGHT })
-        .accessibilityGroup(true).accessibilityText('卫星天空图')
+        .accessibilityGroup(true).accessibilityText(this.l10n.t('卫星天空图'))
         Flex({ wrap: FlexWrap.Wrap, alignContent: FlexAlign.Center }) {
           ForEach(this.groups, (group: IConstellation) => {
             this.constellation(group)
@@ -365,7 +367,7 @@ export struct SatelliteChart {
         this.keyRow()
         Blank()
         Row({ space: 4 }) {
-          Text('卫星明细').fontSize(13).fontColor($r('app.color.blue'))
+          Text(this.l10n.t('卫星明细')).fontSize(13).fontColor($r('app.color.blue'))
           SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(10).fontColor([$r('app.color.blue')])
         }
       }.width('100%').height(32)

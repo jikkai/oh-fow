@@ -1,10 +1,20 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { calendarDate, monthOf, shotTime, snapshotInfo, Timeline } from '../Timeline';
+import { Localizer } from '../Localizer';
+import { calendarDate, monthOf, monthTitle, shotDate, shotTime, snapshotInfo, Timeline } from '../Timeline';
 
 function file(name: string, date: string) {
   return { name, time: new Date(date).getTime(), size: 100 };
 }
+
+test('calendar month and snapshot dates use the selected language and local calendar day', () => {
+  const time = new Date(2024, 1, 29, 23, 59).getTime();
+  const en = new Localizer('en');
+  assert.equal(monthTitle(monthOf(time), en), 'Feb 2024');
+  assert.equal(shotDate(time, en), 'Feb 29');
+  assert.equal(shotDate(time, new Localizer('zh-TW'), true), '2024年2月29日');
+  assert.equal(shotDate(0, en), 'Unknown date');
+});
 
 test('calendar groups same-day backups in time order, keeps all days of leap months and never assigns an unknown date', () => {
   const early = file('first.fwss', '2024-02-29T00:00:10');

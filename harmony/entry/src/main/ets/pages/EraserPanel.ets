@@ -3,10 +3,12 @@ import type { ICell } from '../core/Fog';
 import type { MapScene } from '../services/MapScene';
 import { gridCell } from '../core/Eraser';
 import { changeText } from '../core/Fog';
+import { Localizer } from '../core/Localizer';
 import { showNotice } from './Feedback';
 
 @Component
 export struct EraserPanel {
+  @StorageProp('fowLanguage') l10n: Localizer = new Localizer();
   @Require edit?: Eraser;
   @Require scene?: MapScene;
   cancel: () => void = () => {};
@@ -57,7 +59,7 @@ export struct EraserPanel {
       this.paintGrid();
     }).catch(() => {
       if (this.gridSerial !== serial) return;
-      this.toast('地图尚未稳定，请重新选择单格。');
+      this.toast(this.l10n.t('地图尚未稳定，请重新选择单格。'));
       this.tool = '移动';
       this.scene!.setDrawing(false);
     }).finally(() => { if (this.gridSerial === serial) this.busy = false; });
@@ -121,7 +123,7 @@ export struct EraserPanel {
     if (event.type === TouchType.Up) {
       this.activeTap = false;
       if (this.edit!.eraseCell(gridCell(grid, p.x, p.y))) this.refresh();
-      else this.toast('此格没有探索记录');
+      else this.toast(this.l10n.t('此格没有探索记录'));
       return;
     }
     const x = (Math.round(grid.left + p.x / grid.step) - grid.left - 0.5) * grid.step;
@@ -171,8 +173,8 @@ export struct EraserPanel {
     this.scene!.eraseStroke(this.edit!, this.points, this.getUIContext().vp2px(radius))
       .then((changed: boolean) => {
         if (changed) this.refresh();
-        else this.toast('没有擦到已探索区域');
-      }).catch((e: Error) => this.toast(/[\u4e00-\u9fa5]/.test(e.message) ? e.message : '坐标转换失败，请重新擦除。'))
+        else this.toast(this.l10n.t('没有擦到已探索区域'));
+      }).catch((e: Error) => this.toast(this.l10n.error(e.message, '坐标转换失败，请重新擦除。')))
       .finally(() => {
         this.resetStroke();
         this.busy = false;
@@ -181,13 +183,16 @@ export struct EraserPanel {
 
   @Builder
   private mode(label: string) {
-    Button(label).fontSize(15).height(36).padding(0).layoutWeight(1)
-      .fontColor(this.tool === label ? $r('app.color.blue') : $r('app.color.muted'))
+    Button({ type: ButtonType.Capsule }) {
+      Text(this.l10n.t(label)).maxLines(1).minFontSize(11).maxFontSize(15)
+        .fontColor(this.tool === label ? $r('app.color.blue') : $r('app.color.muted'))
+    }.height(36).padding({ left: 2, right: 2 }).layoutWeight(1)
+      .accessibilityText(this.l10n.t(label)).accessibilitySelected(this.tool === label)
       .backgroundColor(this.tool === label ? $r('app.color.surface') : Color.Transparent)
       .onClick(() => {
         if (this.tool === label) return;
         if (label === '涂抹' && !this.scene!.canDraw()) {
-          this.toast('请放大到街道级别再涂抹');
+          this.toast(this.l10n.t('请放大到街道级别再涂抹'));
           return;
         }
         this.gridSerial++;
@@ -213,17 +218,17 @@ export struct EraserPanel {
       }
       Column({ space: 4 }) {
         Row() {
-          Button('取消').height(40).fontSize(15).backgroundColor(Color.Transparent).fontColor($r('app.color.blue'))
+          Button(this.l10n.t('取消')).height(40).fontSize(15).backgroundColor(Color.Transparent).fontColor($r('app.color.blue'))
             .onClick(this.cancel)
           Column({ space: 2 }) {
-            Text(this.undo ? '待擦除 ' + changeText(this.removed) : '橡皮擦')
-              .fontSize(16).fontWeight(FontWeight.Bold).maxLines(1).fontColor($r('app.color.ink'))
-            Text(this.tool === '单格' ? '点蓝格擦除，红格待保存' : this.tool === '涂抹' ? '在轨迹上涂抹，松手预览' : '移动或缩放，选择要擦除的区域')
-              .minFontSize(10).maxFontSize(12).maxLines(1).fontColor($r('app.color.muted'))
+            Text(this.undo ? this.l10n.t('待擦除 {0}', changeText(this.removed, this.l10n.locale)) : this.l10n.t('橡皮擦'))
+              .minFontSize(12).maxFontSize(16).fontWeight(FontWeight.Bold).maxLines(1).fontColor($r('app.color.ink'))
+            Text(this.tool === '单格' ? this.l10n.t('点蓝格擦除，红格待保存') : this.tool === '涂抹' ? this.l10n.t('在轨迹上涂抹，松手预览') : this.l10n.t('移动或缩放，选择要擦除的区域'))
+              .minFontSize(11).maxFontSize(12).maxLines(2).textAlign(TextAlign.Center).fontColor($r('app.color.muted'))
           }.layoutWeight(1)
-          Button('保存').height(36).fontSize(15).backgroundColor('#0061D9').fontColor(Color.White)
+          Button(this.l10n.t('保存')).height(36).fontSize(15).backgroundColor('#0061D9').fontColor(Color.White)
             .enabled(this.undo).opacity(this.undo ? 1 : 0.4).onClick(this.save)
-        }.width('100%').height(48)
+        }.width('100%').constraintSize({ minHeight: 48 })
         Row() {
           Row() {
             Row() {
@@ -239,17 +244,17 @@ export struct EraserPanel {
                 Circle({ width: 7 + i * 5, height: 7 + i * 5 })
                   .fill(i === this.brushIndex ? $r('app.color.blue') : $r('app.color.muted'))
               }.width(34).height(38).backgroundColor(i === this.brushIndex ? $r('app.color.soft') : Color.Transparent)
-                .accessibilityText(['小号橡皮擦', '中号橡皮擦', '大号橡皮擦'][i]).onClick(() => { this.brushIndex = i; })
+                .accessibilityText([this.l10n.t('小号橡皮擦'), this.l10n.t('中号橡皮擦'), this.l10n.t('大号橡皮擦')][i]).onClick(() => { this.brushIndex = i; })
             }, (r: number) => String(r))
           }
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.undo')).fontSize(19).fontColor([$r('app.color.blue')])
           }.width(38).height(40).backgroundColor(Color.Transparent).enabled(this.undo).opacity(this.undo ? 1 : 0.3)
-            .accessibilityText('撤销').onClick(() => { this.edit!.undo(); this.refresh(); })
+            .accessibilityText(this.l10n.t('撤销')).onClick(() => { this.edit!.undo(); this.refresh(); })
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.redo')).fontSize(19).fontColor([$r('app.color.blue')])
           }.width(38).height(40).backgroundColor(Color.Transparent).enabled(this.redo).opacity(this.redo ? 1 : 0.3)
-            .accessibilityText('重做').onClick(() => { this.edit!.redo(); this.refresh(); })
+            .accessibilityText(this.l10n.t('重做')).onClick(() => { this.edit!.redo(); this.refresh(); })
         }.width('100%').height(46)
       }.width('100%').constraintSize({ maxWidth: 600 }).backgroundColor($r('app.color.surface'))
         .enabled(!this.busy).borderRadius({ topLeft: 16, topRight: 16 })

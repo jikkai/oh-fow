@@ -2,12 +2,14 @@ import type { Drawing } from '../core/Drawing';
 import type { ICell } from '../core/Fog';
 import type { MapScene } from '../services/MapScene';
 import { changeText } from '../core/Fog';
+import { Localizer } from '../core/Localizer';
 import { showNotice } from './Feedback';
 
 type Tool = '移动' | '绘制' | '连线';
 
 @Component
 export struct DrawingPanel {
+  @StorageProp('fowLanguage') l10n: Localizer = new Localizer();
   @Require edit?: Drawing;
   @Require scene?: MapScene;
   @Require cancel: () => void = () => {};
@@ -56,7 +58,7 @@ export struct DrawingPanel {
   private syncAnchor(): void {
     this.connected = !!this.edit!.anchor;
     this.scene!.lineAnchor(this.edit!).catch(() => {
-      if (this.alive) showNotice(this.getUIContext(), '无法更新连线端点', 140);
+      if (this.alive) showNotice(this.getUIContext(), this.l10n.t('无法更新连线端点'), 140);
     });
   }
 
@@ -123,7 +125,7 @@ export struct DrawingPanel {
       if (this.alive) this.refresh();
     }).catch((error: Error) => {
       if (!this.alive) return;
-      showNotice(ui, /[\u4e00-\u9fa5]/.test(error.message) ? error.message : '坐标转换失败，请重新绘制。', 140);
+      showNotice(ui, this.l10n.error(error.message, '坐标转换失败，请重新绘制。'), 140);
     }).finally(() => {
       if (!this.alive) return;
       this.reset();
@@ -134,11 +136,11 @@ export struct DrawingPanel {
   @Builder
   private mode(label: Tool) {
     Button({ type: ButtonType.Normal }) {
-      Text(label).fontWeight(FontWeight.Medium).maxLines(1).minFontSize(11).maxFontSize(15)
+      Text(this.l10n.t(label)).fontWeight(FontWeight.Medium).maxLines(1).minFontSize(11).maxFontSize(15)
         .fontColor(this.tool === label ? $r('app.color.blue') : $r('app.color.muted'))
     }.layoutWeight(1).height(36).borderRadius(11)
     .backgroundColor(this.tool === label ? $r('app.color.surface') : Color.Transparent)
-    .accessibilityText(label).accessibilitySelected(this.tool === label)
+    .accessibilityText(this.l10n.t(label)).accessibilitySelected(this.tool === label)
     .onClick(() => {
       if (label === this.tool) return;
       this.reset();
@@ -166,7 +168,7 @@ export struct DrawingPanel {
           .hitTestBehavior(HitTestMode.Block).onTouch((event: TouchEvent) => this.touch(event))
       }
       if (this.connected) {
-        Button('结束本段').fontSize(14).fontWeight(FontWeight.Medium).height(38)
+        Button(this.l10n.t('结束本段')).fontSize(14).fontWeight(FontWeight.Medium).height(38)
           .backgroundColor($r('app.color.surface')).fontColor($r('app.color.blue'))
           .shadow({ radius: 10, color: '#30112338', offsetY: 2 })
           .position({ right: this.getUIContext().px2vp(this.right) + 14, bottom: this.getUIContext().px2vp(this.bottom) + 124 })
@@ -174,12 +176,12 @@ export struct DrawingPanel {
       }
       Column({ space: 4 }) {
         Row() {
-          Button('取消').width(66).height(40).fontSize(15).padding(0)
+          Button(this.l10n.t('取消')).width(66).height(40).fontSize(15).padding(0)
             .fontColor($r('app.color.blue')).backgroundColor(Color.Transparent).onClick(this.cancel)
-          Text(this.undo ? '新增 ' + changeText(this.added) : '绘制路线')
+          Text(this.undo ? this.l10n.t('新增 {0}', changeText(this.added, this.l10n.locale)) : this.l10n.t('绘制路线'))
             .fontWeight(FontWeight.Bold).maxLines(1).minFontSize(12).maxFontSize(16)
             .fontColor($r('app.color.ink')).layoutWeight(1).textAlign(TextAlign.Center)
-          Button('保存').width(66).height(36).fontSize(15).padding(0)
+          Button(this.l10n.t('保存')).width(66).height(36).fontSize(15).padding(0)
             .fontColor(Color.White).backgroundColor('#0061D9').enabled(this.added > 0).onClick(this.save)
         }.width('100%').height(48)
         Row({ space: 2 }) {
@@ -188,9 +190,9 @@ export struct DrawingPanel {
             this.mode('绘制')
             this.mode('连线')
           }.layoutWeight(1).padding(3).borderRadius(14).backgroundColor($r('app.color.canvas'))
-          this.history($r('sys.symbol.undo'), '撤销', () => this.undo, () => this.edit!.undo())
-          this.history($r('sys.symbol.redo'), '重做', () => this.redo, () => this.edit!.redo())
-          Button('导出 GPX').fontSize(13).height(38).padding({ left: 8, right: 8 })
+          this.history($r('sys.symbol.undo'), this.l10n.t('撤销'), () => this.undo, () => this.edit!.undo())
+          this.history($r('sys.symbol.redo'), this.l10n.t('重做'), () => this.redo, () => this.edit!.redo())
+          Button(this.l10n.t('导出 GPX')).fontSize(13).height(38).padding({ left: 8, right: 8 })
             .backgroundColor($r('app.color.soft')).fontColor($r('app.color.blue'))
             .enabled(this.undo).onClick(this.exportTrack)
         }.width('100%').height(46)

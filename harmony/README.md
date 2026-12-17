@@ -6,6 +6,7 @@ Built with ArkTS, ArkUI, and C++ for HarmonyOS 26 phones and tablets. No account
 
 ## Usage
 
+- **Settings → Language** offers System (default), Simplified Chinese, Traditional Chinese (Taiwan), and English. The selection applies to all databases and changes both the interface and map labels. Unsupported system languages use Simplified Chinese. Bus lines and stop names retain the text returned by the route service. Permission prompts follow the system language.
 - **Appearance**: Under **Settings → Appearance**, choose **Follow System** (default), **Light**, or **Dark**. The selection is stored locally and shared across all databases. Standard maps switch day and night palettes alongside the UI, while satellite imagery and the chosen fog style stay unchanged. Appearance preview swatches render synthetic streets without reading your current location.
 - **Map gestures**: Pan across the map, pinch to zoom, or double-tap to zoom in. Tap the map or swipe up/down on the bottom dock to collapse or expand the toolbar.
 - Tap the **location arrow** on the right to follow your position with north up. The map keeps its current zoom unless it is below level 10, in which case it zooms to level 17. Panning or zooming stops following while the blue dot continues to update. Tap the filled arrow again to hide the dot. The dock indicator keeps updating. Outside a recording, the popover shows the latest accuracy for up to 30 seconds.

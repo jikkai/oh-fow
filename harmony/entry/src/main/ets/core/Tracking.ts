@@ -1,5 +1,6 @@
 import type { IFix } from './Fog';
 import type { ISky } from './Satellites';
+import type { Localizer } from './Localizer';
 import { LIMIT } from './Fog';
 
 export function followZoom(zoom: number): number {
@@ -50,10 +51,10 @@ export interface ILocationSignal {
 }
 
 // A position and all its readings belong to the same provider.
-export function dockAccuracy(signal: ILocationSignal, satelliteOnly: boolean): string {
+export function dockAccuracy(signal: ILocationSignal, satelliteOnly: boolean, l10n: Localizer): string {
   const fix = signal.satellite ?? (satelliteOnly ? undefined : signal.network ?? signal.other);
   if (!fix) return '';
-  return (fix.source === '未知' ? '来源未知' : fix.source) + ' ±' + fix.precision;
+  return l10n.t(fix.source === '未知' ? '来源未知' : fix.source) + ' ±' + fix.precision;
 }
 
 export function locationSignal(point: IFix | undefined, now: number,

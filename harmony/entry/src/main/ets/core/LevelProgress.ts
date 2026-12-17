@@ -1,3 +1,4 @@
+import type { Localizer } from './Localizer';
 import { changeText, level, levelSpan } from './Fog';
 
 export type RingMode = '仅等级' | '本级放大' | '本次点阵';
@@ -33,12 +34,12 @@ function laps(rank: number): number {
   return Math.ceil(levelSpan(rank) / (DOTS * dotArea(rank)));
 }
 
-export function ringScale(mode: RingMode, rank: number, activeStartRank?: number): string {
-  if (mode === '仅等级') return '100% 一圈';
-  if (mode === '本次点阵') return dotArea(activeStartRank ?? rank) + ' m²/颗';
+export function ringScale(mode: RingMode, rank: number, l10n: Localizer, activeStartRank?: number): string {
+  if (mode === '仅等级') return l10n.t('100% 一圈');
+  if (mode === '本次点阵') return l10n.t('{0} m²/颗', dotArea(activeStartRank ?? rank));
   const step = levelSpan(rank) / laps(rank);
   const rounded = Math.round(step / 100) * 100;
-  return (rounded === step ? '' : '约') + rounded + ' m²/圈';
+  return l10n.t(rounded === step ? '{0} m²/圈' : '约{0} m²/圈', rounded);
 }
 
 function sessionDotArea(area: number, session: IRingSession): number {
@@ -64,22 +65,22 @@ export function turnFill(turns: number, mode: RingMode): number {
   return mode === '本次点阵' && turns > 0 && fraction === 0 ? 1 : fraction;
 }
 
-export function ringHint(area: number, session: IRingSession, mode: RingMode): string {
+export function ringHint(area: number, session: IRingSession, mode: RingMode, l10n: Localizer): string {
   if (mode === '仅等级') return '';
   if (mode === '本次点阵') {
     const step = sessionDotArea(area, session);
-    if (!session.started) return '每新增 ' + step + ' m² 点亮一颗';
+    if (!session.started) return l10n.t('每新增 {0} m² 点亮一颗', step);
     const dots = Math.floor(session.gained / step);
-    if (!session.active) return '上次点亮 ' + dots + ' 颗';
+    if (!session.active) return l10n.t('上次点亮 {0} 颗', dots);
     const remaining = Math.ceil(step - session.gained % step);
-    return '本次 ' + dots + ' 颗 · 距下一颗 ' + remaining + ' m²';
+    return l10n.t('本次 {0} 颗 · 距下一颗 {1} m²', dots, remaining);
   }
   const current = level(area);
   const span = levelSpan(current.rank);
   const count = laps(current.rank);
   const advanced = (span - current.remaining) * count;
   const next = Math.floor(advanced / span) + 1;
-  if (next === count) return '本级最后一圈';
+  if (next === count) return l10n.t('本级最后一圈');
   const remaining = Math.ceil((next * span - advanced) / count);
-  return '距下一圈还差 ' + changeText(remaining);
+  return l10n.t('距下一圈还差 {0}', changeText(remaining, l10n.locale));
 }

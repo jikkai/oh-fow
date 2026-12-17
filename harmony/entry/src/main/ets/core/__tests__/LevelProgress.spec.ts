@@ -2,6 +2,9 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { levelSpan } from '../Fog';
 import { readRingMode, ringHint, ringProgress, ringScale, turnFill } from '../LevelProgress';
+import { Localizer } from '../Localizer';
+
+const zh = new Localizer('zh-CN');
 
 function recording(gained: number, startRank: number) {
   return { active: true, started: 1000, gained, startRank };
@@ -16,7 +19,7 @@ test('the blue ring alone tracks the whole level without the gold milestones or 
   assert.ok(Math.abs(turnFill(after.turns, single) - after.percent / 100) < 1e-12);
   assert.ok(Math.abs(after.turns - before.turns - 1000 / 1964000) < 1e-12);
   assert.deepEqual(ringProgress(area, recording(7850, 245), single), before);
-  assert.equal(ringHint(area, recording(7850, 245), single), '');
+  assert.equal(ringHint(area, recording(7850, 245), single, zh), '');
   assert.equal(ringProgress(242064000, recording(7850, 245), single).turns, 0);
 });
 
@@ -32,9 +35,9 @@ test('the three styles share the same level and settings describe the targets ac
   assert.equal(single.percent, magnified.percent);
   const next = ringProgress(area + 1000, session, magnified.mode);
   assert.equal(next.turns - magnified.turns, 0.25);
-  assert.match(ringScale(magnified.mode, 245), /4000 m²/);
-  assert.match(ringScale(dots.mode, 245), /400 m²/);
-  assert.match(ringHint(area, session, magnified.mode), /3,800 m²/);
+  assert.match(ringScale(magnified.mode, 245, zh), /4000 m²/);
+  assert.match(ringScale(dots.mode, 245, zh), /400 m²/);
+  assert.match(ringHint(area, session, magnified.mode, zh), /3,800 m²/);
 });
 
 test('a single cell is visible in the first level and the last lap never gets cut short', () => {
@@ -51,17 +54,17 @@ test('a single cell is visible in the first level and the last lap never gets cu
     assert.equal(middle.percent, 50);
     const last = ringProgress(start + span - 1, session, middle.mode);
     assert.ok(Math.abs(last.turns - (laps - 1 / step)) < 1e-8);
-    assert.match(ringHint(start + span - 1, session, middle.mode), /最后一圈/);
+    assert.match(ringHint(start + span - 1, session, middle.mode, zh), /最后一圈/);
     assert.equal(ringProgress(start + span, session, middle.mode).turns, 0);
   }
 });
 
 test('fractional laps and exact boundaries have matching countdowns, including sub-metre distances', () => {
   const session = recording(0, 2);
-  assert.match(ringHint(16000, session, '本级放大'), /1,429 m²/);
+  assert.match(ringHint(16000, session, '本级放大', zh), /1,429 m²/);
   assert.equal(ringProgress(26000, session, '本级放大').turns, 7);
-  assert.match(ringHint(25999.98, session, '本级放大'), / 1 m²/);
-  assert.match(ringHint(26000, session, '本级放大'), /1,429 m²/);
+  assert.match(ringHint(25999.98, session, '本级放大', zh), / 1 m²/);
+  assert.match(ringHint(26000, session, '本级放大', zh), /1,429 m²/);
 });
 
 test('session dots keep the scale from the start across rank changes, edits and a completed session', () => {
@@ -69,14 +72,14 @@ test('session dots keep the scale from the start across rank changes, edits and 
   const dots = ringProgress(16200, session, '本次点阵');
   assert.equal(dots.rank, 2);
   assert.equal(turnFill(dots.turns, dots.mode), 0.35);
-  assert.match(ringHint(16200, session, dots.mode), /3 颗.*50 m²/);
-  assert.match(ringScale(dots.mode, dots.rank, session.startRank), /100 m²/);
+  assert.match(ringHint(16200, session, dots.mode, zh), /3 颗.*50 m²/);
+  assert.match(ringScale(dots.mode, dots.rank, zh, session.startRank), /100 m²/);
   const finished = { ...session, active: false };
   assert.equal(ringProgress(241180200, finished, dots.mode).turns, dots.turns);
-  assert.match(ringHint(241180200, finished, dots.mode), /上次点亮 3 颗/);
+  assert.match(ringHint(241180200, finished, dots.mode, zh), /上次点亮 3 颗/);
   const fresh = recording(0, dots.rank);
   assert.equal(ringProgress(16200, fresh, dots.mode).turns, 0);
-  assert.match(ringHint(16200, fresh, dots.mode), /150 m²/);
+  assert.match(ringHint(16200, fresh, dots.mode, zh), /150 m²/);
 });
 
 test('dots grow with partial cells, stay lit after a whole turn and carry excess into the next turn', () => {
@@ -92,6 +95,6 @@ test('dots grow with partial cells, stay lit after a whole turn and carry excess
     assert.equal(fill(step * 20), 1);
     assert.ok(Math.abs(fill(step * 20.5) - 0.05) < 1e-12);
     const empty = { started: 0, gained: 0, active: false };
-    assert.ok(ringHint(rank * rank * 4000, empty, '本次点阵').includes(step + ' m²'));
+    assert.ok(ringHint(rank * rank * 4000, empty, '本次点阵', zh).includes(step + ' m²'));
   }
 });
