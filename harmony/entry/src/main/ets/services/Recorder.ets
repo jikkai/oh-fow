@@ -78,12 +78,6 @@ export class Recorder implements IRecordingState {
 
   get suspended(): boolean { return this.systemPaused || this.wifiPaused; }
 
-  get fogStatus(): string {
-    if (this.suspended) return '消雾已暂停';
-    if (!this.running || !this.lastPoint) return '未参与消雾';
-    return this.trail.fogStatus(this.lastPoint);
-  }
-
   setSatelliteOnly(enabled: boolean): void {
     if (this.running) throw new Error('请在记录结束后更改定位来源。');
     this.store.save('satelliteOnly', enabled ? '1' : '');

@@ -80,7 +80,7 @@ struct Index {
   @State signal: string = '';
   @State signalQuality: string = '未定位';
   @State signalSource: string = '';
-  @State fogStatus: string = '';
+  @State signalLevel: number = 0;
   @State trackMode: TrackMode = '自动';
   @State movement: Movement = '识别中';
   private skyMonitor = new SkyMonitor();
@@ -102,7 +102,6 @@ struct Index {
   @State wifiPaused: boolean = false;
   @State keepScreenOn: boolean = false;
   @State backgroundActive: boolean = false;
-  @State bars: number = 0;
   @State warning: string = '';
   @State running: boolean = false;
   @State pending: boolean = false;
@@ -349,12 +348,11 @@ struct Index {
       recorder.suspended && !recorder.wifiPaused ? '定位已暂停' : '';
     const sky = this.skyMonitor.current(now);
     const signal = locationSignal(unavailable ? undefined : recorder.lastPoint, now,
-      !this.running || recorder.wifiPaused ? 'preview' : 'recording', sky);
-    this.bars = signal.bars;
+      !this.running || recorder.wifiPaused ? 'preview' : 'recording', this.satelliteOnly, sky);
+    this.signalLevel = signal.level;
     this.signalQuality = unavailable || signal.quality;
     this.signal = signal.precision;
     this.signalSource = signal.source;
-    this.fogStatus = recorder.suspended ? '消雾已暂停' : signal.source ? recorder.fogStatus : '未参与消雾';
     this.trackMode = recorder.mode;
     this.movement = weak || !this.signal || (recorder.lastPoint?.accuracy ?? 0) > 35 ? '识别中' : recorder.movement;
     if (this.inLocation || this.showSignal) {
@@ -988,13 +986,26 @@ struct Index {
 
   @Builder
   private signalIcon() {
-    Row({ space: 2 }) {
-      ForEach([1, 2, 3, 4], (bar: number) => {
-        Row().width(3.5).height(bar * 4 + 1).borderRadius(2)
-          .backgroundColor(this.bars === 1 ? $r('app.color.warning') : $r('app.color.blue'))
-          .opacity(this.bars >= bar ? 1 : 0.2)
-      }, (bar: number) => String(bar))
-    }.height(18).alignItems(VerticalAlign.Bottom)
+    if (this.satelliteOnly) {
+      Row({ space: 2 }) {
+        ForEach([1, 2, 3, 4], (bar: number) => {
+          Row().width(3.5).height(bar * 4 + 1).borderRadius(2)
+            .backgroundColor(this.signalLevel === 1 ? $r('app.color.warning') : $r('app.color.blue'))
+            .opacity(this.signalLevel >= bar ? 1 : 0.2)
+        }, (bar: number) => String(bar))
+      }.height(18).alignItems(VerticalAlign.Bottom)
+    } else {
+      Stack() {
+        Circle({ width: 4, height: 4 })
+          .fill(this.signalLevel === 1 ? $r('app.color.warning') : $r('app.color.blue'))
+          .opacity(this.signalLevel > 0 ? 1 : 0.2)
+        ForEach([2, 3, 4], (ring: number) => {
+          Circle({ width: ring * 5 - 1, height: ring * 5 - 1 })
+            .fill(Color.Transparent).stroke($r('app.color.blue')).strokeWidth(1.6)
+            .opacity(this.signalLevel >= ring ? 1 : 0.2)
+        }, (ring: number) => String(ring))
+      }.width(20).height(20)
+    }
   }
 
   private backgroundEnabled(): boolean {
@@ -1005,8 +1016,9 @@ struct Index {
     const background = this.wifiPaused ? 'Wi-Fi 已暂停记录' : this.running ? (this.backgroundActive ? '后台记录已开启' : '后台记录未开启') :
       this.allowed ? '后台定位已授权' : '后台定位未授权';
     const state = this.trackMode === '自动' && this.signal ? '，' + this.movement : '';
-    return (this.signalSource ? '定位来源 ' + this.signalSource + '，' : '') + this.signalQuality +
-      (this.signal ? '，误差 ' + this.signal : '') + '，' + this.fogStatus + '，' + background +
+    return (this.satelliteOnly ? '仅卫星定位，' : '综合定位，') +
+      (this.signalSource ? '定位来源 ' + this.signalSource + '，' : '') + this.signalQuality +
+      (this.signal ? '，误差 ' + this.signal : '') + '，' + background +
       '，' + this.trackMode + '记录模式' + state;
   }
 
@@ -1050,16 +1062,6 @@ struct Index {
           }
           SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(11).fontColor([$r('app.color.muted')])
         }.width('100%').height(38).padding({ left: 7, right: 4 })
-        Row({ space: 6 }) {
-          Text(this.signalSource && this.signalSource !== '未知' ? this.signalSource + '定位' : '来源未知')
-            .fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
-          if (this.signalSource && !this.bars) {
-            Text('强度未知').fontSize(12).fontColor($r('app.color.muted'))
-          }
-          Blank()
-          Text(this.fogStatus).fontSize(13).fontWeight(FontWeight.Medium)
-            .fontColor(this.fogStatus === '参与消雾' ? $r('app.color.blue') : $r('app.color.muted'))
-        }.width('100%').height(28).padding({ left: 7, right: 7 })
         Row({ space: 6 }) {
           Text('卫星').fontSize(13).fontColor($r('app.color.muted'))
           if (this.sky) {
@@ -1143,7 +1145,7 @@ struct Index {
           }.layoutWeight(1).height(46).justifyContent(FlexAlign.End).padding({ right: 6 })
           .accessibilityGroup(true).accessibilityText(this.signalDescription() + (this.running ?
             '，本次新增 ' + this.session.gained.toFixed(1) + ' 平方米，记录时长 ' + duration(this.elapsed) : ''))
-          .accessibilityDescription('查看定位来源、消雾情况和后台权限，切换记录模式')
+          .accessibilityDescription('查看定位精度、卫星信号和后台权限，切换记录模式')
           .onClick(() => { this.showSignal = !this.showSignal; })
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph(this.following ? $r('sys.symbol.location_north_up_right_fill') : $r('sys.symbol.location_north_up_right'))
@@ -1243,6 +1245,7 @@ struct Index {
     try {
       this.recorder!.setSatelliteOnly(enabled);
       this.satelliteOnly = enabled;
+      this.refreshSignal();
     } catch { this.toast('无法更改定位来源。'); }
   }
 

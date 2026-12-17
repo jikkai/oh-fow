@@ -37,9 +37,9 @@ test('satellite bars expire even with a fresh position and ignore callbacks afte
   callback(frame);
   assert.equal(sky.current(now).mean, 38);
   const fix = { latitude: 31, longitude: 121, time: now, accuracy: 4, source: '卫星' };
-  assert.equal(locationSignal(fix, now, 'preview', sky.current(now)).bars, 4);
+  assert.equal(locationSignal(fix, now, 'preview', true, sky.current(now)).level, 4);
   assert.equal(sky.current(now + 11000), undefined);
-  assert.equal(locationSignal(fix, now + 11000, 'preview', sky.current(now + 11000)).bars, 0);
+  assert.equal(locationSignal(fix, now + 11000, 'preview', true, sky.current(now + 11000)).level, 0);
   sky.watch(false);
   assert.equal(subscriptions.size, 0);
   sky.watch(true);

@@ -18,29 +18,32 @@ export function displayable(fix: IFix, now: number): boolean {
 
 export interface ILocationSignal {
   source: string;
-  bars: number;
+  level: number;
   quality: string;
   precision: string;
 }
 
 export function locationSignal(point: IFix | undefined, now: number,
-  mode: 'preview' | 'recording', sky?: ISky): ILocationSignal {
+  mode: 'preview' | 'recording', satelliteOnly: boolean, sky?: ISky): ILocationSignal {
   // Preview fixes can arrive 20 s apart on stationary devices.
   if (!point || !recent(point, now, mode === 'preview' ? 30000 : 10000)) {
-    return { source: '', bars: 0, quality: '等待定位', precision: '' };
+    return { source: '', level: 0, quality: '等待定位', precision: '' };
   }
   const source = point.source || '未知';
   const precision = Math.ceil(point.accuracy) + ' m';
-  // Only GNSS and RTK have a measured signal for the positioning source.
-  // The active Wi-Fi or cellular connection may be unrelated to the fix.
-  const mean = sky?.mean;
-  if ((source !== '卫星' && source !== 'RTK') || !sky?.used || mean === undefined ||
-    !Number.isFinite(mean) || mean <= 0) {
-    return { source, bars: 0, quality: '强度未知', precision };
+  if (!satelliteOnly) {
+    const level = point.accuracy <= 10 ? 4 : point.accuracy <= 20 ? 3 : point.accuracy <= 35 ? 2 : 1;
+    const quality = level === 4 ? '精度高' : level === 3 ? '精度良好' : level === 2 ? '精度一般' : '精度低';
+    return { source, level, quality, precision };
   }
-  // Use the same rounded C/N₀ as the popover, in dB-Hz.
-  const strength = Math.round(mean);
-  const bars = strength >= 35 ? 4 : strength >= 30 ? 3 : strength >= 25 ? 2 : 1;
-  const quality = bars === 4 ? '信号强' : bars === 3 ? '信号良好' : bars === 2 ? '信号一般' : '信号弱';
-  return { source, bars, quality, precision };
+  if (source !== '卫星' && source !== 'RTK') {
+    return { source, level: 0, quality: '等待卫星定位', precision };
+  }
+  const strength = sky?.strongestMean;
+  if (!sky?.used || strength === undefined || !Number.isFinite(strength) || strength <= 0) {
+    return { source, level: 0, quality: '卫星信号未知', precision };
+  }
+  const level = strength >= 30 ? 4 : strength >= 20 ? 3 : strength >= 15 ? 2 : 1;
+  const quality = level === 4 ? '信号强' : level === 3 ? '信号良好' : level === 2 ? '信号一般' : '信号弱';
+  return { source, level, quality, precision };
 }

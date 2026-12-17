@@ -23,6 +23,7 @@ export interface ISky {
   total: number;
   used?: number;
   mean?: number;
+  strongestMean?: number;
   satellites: ISatellite[];
 }
 
@@ -56,7 +57,7 @@ export function satelliteReport(data: ISatelliteInput, time: number): ISky {
   let known = count === 0 || (flags !== undefined && flags.length >= count);
   let used = 0;
   let sum = 0;
-  let measured = 0;
+  const readings: number[] = [];
   for (let i = 0; i < Math.min(count, data.satelliteIds.length); i++) {
     const flag = flags?.[i];
     const inFix = flag !== undefined && Number.isInteger(flag) && flag >= 0 ? (flag & 4) !== 0 : undefined;
@@ -67,7 +68,7 @@ export function satelliteReport(data: ISatelliteInput, time: number): ISky {
       used++;
       if (cn0 !== undefined) {
         sum += cn0;
-        measured++;
+        readings.push(cn0);
       }
     }
     const system = data.satelliteConstellation?.[i] ?? 0;
@@ -75,7 +76,12 @@ export function satelliteReport(data: ISatelliteInput, time: number): ISky {
       used: inFix, cn0, elevation: data.altitudes[i], azimuth: data.azimuths[i] });
   }
   known = known && satellites.length === count;
-  return { time, total: count, used: known ? used : undefined, mean: known && measured ? sum / measured : undefined, satellites };
+  if (!known || !readings.length) return { time, total: count, used: known ? used : undefined, satellites };
+  // Keep the all-satellite mean for diagnostics. Weak additional signals
+  // should not dilute the strongest four used by the dock indicator.
+  const strongest = readings.sort((a, b) => b - a).slice(0, 4);
+  const strongestMean = strongest.reduce((total, cn0) => total + cn0, 0) / strongest.length;
+  return { time, total: count, used, mean: sum / readings.length, strongestMean, satellites };
 }
 
 export function satelliteCount(sky: ISky): string {
