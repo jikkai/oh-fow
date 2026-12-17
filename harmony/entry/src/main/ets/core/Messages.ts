@@ -418,9 +418,6 @@ export const messages = new Map<string, IMessage>([
   ['偏离路线', { tw: '偏離路線', en: 'Off route' }],
   ['查看乘车详情', { tw: '檢視乘車詳情', en: 'View bus details' }],
   ['回到当前位置', { tw: '回到目前位置', en: 'Back to my location' }],
-  ['记录已暂停', { tw: '記錄已暫停', en: 'Paused' }],
-  ['停止记录', { tw: '停止記錄', en: 'Stop recording' }],
-  ['记录探索', { tw: '記錄探索', en: 'Record' }],
   ['结束导航', { tw: '結束導航', en: 'End navigation' }],
   ['重新规划', { tw: '重新規劃', en: 'Retry' }],
   ['{0}，查看乘车详情', { tw: '{0}，檢視乘車詳情', en: '{0}, view bus details' }],
@@ -766,7 +763,6 @@ export const messages = new Map<string, IMessage>([
   // Directions
   ['等待定位', { tw: '等待定位', en: 'Waiting for location' }],
   ['等待精准定位', { tw: '等待精準定位', en: 'Waiting for a precise fix' }],
-  ['前往路线', { tw: '前往路線', en: 'Join route' }],
   ['{0} 分钟', { tw: '{0} 分鐘', en: '{0}\u00a0min' }],
   ['{0} 小时 {1} 分', { tw: '{0} 小時 {1} 分', en: '{0}\u00a0h {1}\u00a0min' }],
   ['{0} 小时', { tw: '{0} 小時', en: '{0}\u00a0h' }],

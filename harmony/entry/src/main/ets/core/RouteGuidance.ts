@@ -39,7 +39,7 @@ interface ICue {
 }
 
 export function routeLength(meters: number): string {
-  return meters < 1000 ? Math.round(meters) + ' m' : (meters / 1000).toFixed(2) + ' km';
+  return meters < 1000 ? Math.round(meters) + '\u00a0m' : (meters / 1000).toFixed(2) + '\u00a0km';
 }
 
 export function routeTime(seconds: number, l10n: Localizer): string {

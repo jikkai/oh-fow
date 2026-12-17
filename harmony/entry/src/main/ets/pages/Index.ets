@@ -76,6 +76,7 @@ struct Index {
   private edit?: Eraser | Drawing;
   @State planning: boolean = false;
   @State mapHeight: number = 640;
+  @State routeHeight: number = 0;
   @State guidance?: IGuidance = undefined;
   private wasHidden = false;
   private draft?: RouteDraft;
@@ -267,8 +268,8 @@ struct Index {
   }
 
   private mapPadding(): number {
-    return this.getUIContext().vp2px(this.guidance ? 133 : this.planning ? 169 :
-      this.compact && !this.editing ? 69 : 113) + this.bottom;
+    if (this.planning) return this.routeHeight || this.getUIContext().vp2px(this.guidance ? 131 : 160) + this.bottom;
+    return this.getUIContext().vp2px(this.compact && !this.editing ? 69 : 113) + this.bottom;
   }
 
   private fold(compact: boolean): void {
@@ -494,7 +495,7 @@ struct Index {
       await recorder.settings();
       this.mapVisibility();
     } else if (action === 'locate') {
-      if (this.following) {
+      if (this.following && !this.guidance) {
         this.hiddenMarker = true;
         this.mapVisibility();
       } else {
@@ -523,6 +524,7 @@ struct Index {
   }
 
   private toggleRecord(accessible: boolean): void {
+    this.dismissDockPopups();
     if (this.pending) return;
     if (this.running) {
       if (accessible) this.confirm(this.l10n.t('结束记录？'), this.l10n.t('已探索的区域会保存在本机。'), this.l10n.t('结束记录'), () => this.perform('stop'));
@@ -658,6 +660,7 @@ struct Index {
     this.draft?.clear();
     this.draft = undefined;
     this.planning = false;
+    this.routeHeight = 0;
     this.insetsChanged();
   }
 
@@ -675,6 +678,7 @@ struct Index {
   private async startGuidance(route: IRoute): Promise<void> {
     await this.recorder!.permissions(false);
     this.guidance = await this.scene!.startGuidance(route, (info: IGuidance) => { this.guidance = info; });
+    this.routeHeight = 0;
     this.wasHidden = this.hiddenMarker;
     this.hiddenMarker = false;
     this.insetsChanged();
@@ -684,11 +688,13 @@ struct Index {
   private returnToPlan(): void {
     this.hiddenMarker = this.wasHidden;
     this.guidance = undefined;
+    this.routeHeight = 0;
     this.insetsChanged();
     this.scene!.endGuidance();
   }
 
   private exitRoute(): void {
+    this.dismissDockPopups();
     if (this.vault.busy || this.pending) return;
     if (this.guidance) {
       if (this.running || this.session.active) {
@@ -778,6 +784,10 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if ((this.showSignal || this.showSummary) && !this.paths.size()) {
+      this.dismissDockPopups();
+      return true;
+    }
     if (this.planning && !this.paths.size()) {
       this.exitRoute();
       return true;
@@ -1074,26 +1084,21 @@ struct Index {
 
   @Builder
   private signalIcon() {
-    if (this.satelliteOnly) {
-      Row({ space: 2 }) {
-        ForEach([1, 2, 3, 4], (bar: number) => {
-          Row().width(3.5).height(bar * 4 + 1).borderRadius(2)
-            .backgroundColor(this.signalLevel === 1 ? $r('app.color.warning') : $r('app.color.blue'))
-            .opacity(this.signalLevel >= bar ? 1 : 0.2)
-        }, (bar: number) => String(bar))
-      }.height(18).alignItems(VerticalAlign.Bottom)
-    } else {
-      Stack() {
-        Circle({ width: 4, height: 4 })
-          .fill(this.signalLevel === 1 ? $r('app.color.warning') : $r('app.color.blue'))
-          .opacity(this.signalLevel > 0 ? 1 : 0.2)
-        ForEach([2, 3, 4], (ring: number) => {
-          Circle({ width: ring * 5 - 1, height: ring * 5 - 1 })
-            .fill(Color.Transparent).stroke($r('app.color.blue')).strokeWidth(1.6)
-            .opacity(this.signalLevel >= ring ? 1 : 0.2)
-        }, (ring: number) => String(ring))
-      }.width(20).height(20)
-    }
+    Row({ space: 2 }) {
+      ForEach([1, 2, 3, 4], (bar: number) => {
+        Column({ space: 1.5 }) {
+          if (this.satelliteOnly) {
+            Row().width(3.5).height(bar * 4 + 1).borderRadius(2)
+              .backgroundColor(this.signalLevel === 1 ? $r('app.color.warning') : $r('app.color.blue'))
+          } else {
+            ForEach([1, 2, 3, 4].slice(0, bar), (dot: number) => {
+              Row().width(3.5).height(3.5).borderRadius(1.2)
+                .backgroundColor(this.signalLevel === 1 ? $r('app.color.warning') : $r('app.color.blue'))
+            }, (dot: number) => String(dot))
+          }
+        }.opacity(this.signalLevel >= bar ? 1 : 0.2)
+      }, (bar: number) => String(bar))
+    }.height(19).alignItems(VerticalAlign.Bottom)
   }
 
   private backgroundEnabled(): boolean {
@@ -1182,68 +1187,75 @@ struct Index {
   }
 
   @Builder
+  private recordingRow() {
+    Row() {
+      Row({ space: 5 }) {
+        LevelRing({ progress: ringProgress(this.area, this.session, this.ringMode) })
+        Column({ space: 2 }) {
+          Row({ space: 4 }) {
+            Text(this.database).fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.muted'))
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+            SymbolGlyph($r('sys.symbol.chevron_up')).fontSize(9).fontColor([$r('app.color.muted')])
+          }
+          Text(this.metric(this.showCoverage)).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+            .maxLines(1).minFontSize(9).maxFontSize(14)
+        }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+      }.height(48).layoutWeight(1).padding({ left: 10 }).accessibilityGroup(true)
+      .accessibilityText(this.l10n.t('{0}，等级 {1}，本级进度 {2}，{3} {4}', this.database, level(this.area).rank,
+        formatLevelPercent(level(this.area).percent), this.l10n.t(this.showCoverage ? '覆盖率' : '探索面积'),
+        this.metric(this.showCoverage)) + (this.ringMode === '仅等级' ? '' : this.l10n.t('，') + this.ringDescription()))
+      .accessibilityDescription(this.l10n.t('查看探索摘要、切换数据库或底栏指标'))
+      .onClick(() => { this.showSignal = false; this.showSummary = !this.showSummary; })
+      .bindPopup(this.showSummary, {
+        builder: this.summary(), placement: Placement.TopLeft, enableArrow: true, autoCancel: true, mask: false,
+        targetSpace: 18, width: 276, radius: 18, popupColor: $r('app.color.surface'),
+        onStateChange: (event: PopupStateChangeParam) => { if (!event.isVisible) this.showSummary = false; }
+      })
+      RecordButton({ running: this.running, paused: this.wifiPaused, pending: this.pending,
+        toggle: () => this.toggleRecord(false), confirmToggle: () => this.toggleRecord(true),
+        hint: (text: string) => this.toast(text) })
+      Row() {
+        Row({ space: 4 }) {
+          if (this.running) {
+            Column({ space: 2 }) {
+              Text('+' + this.session.gained.toFixed(1) + ' m²').fontColor($r('app.color.blue'))
+                .maxLines(1).minFontSize(9).maxFontSize(12)
+              Text(duration(this.elapsed)).fontColor($r('app.color.ink')).fontWeight(FontWeight.Medium)
+                .maxLines(1).minFontSize(10).maxFontSize(15)
+            }.alignItems(HorizontalAlign.End).layoutWeight(1)
+          }
+          Row() {
+            this.signalIcon()
+          }.height(46)
+          .bindPopup(this.showSignal, {
+            builder: this.signalSummary(), placement: Placement.TopRight, enableArrow: true, autoCancel: true, mask: false,
+            targetSpace: 18, offset: { x: 14, y: 0 }, width: 280, radius: 18, popupColor: $r('app.color.surface'),
+            onStateChange: (event: PopupStateChangeParam) => { if (!event.isVisible) this.showSignal = false; }
+          })
+        }.layoutWeight(1).height(46).justifyContent(FlexAlign.End).padding({ right: 2 })
+        .accessibilityGroup(true).accessibilityText(this.signalDescription() + (this.running ?
+          this.l10n.t('，本次新增 {0} 平方米，记录时长 {1}', this.session.gained.toFixed(1), duration(this.elapsed)) : ''))
+        .accessibilityDescription(this.l10n.t('查看定位精度、卫星信号和后台权限，切换记录模式'))
+        .onClick(() => { this.showSignal = !this.showSignal; })
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(this.following ? $r('sys.symbol.location_north_up_right_fill') : $r('sys.symbol.location_north_up_right'))
+            .fontSize(22).fontColor([$r('app.color.blue')])
+        }.width(44).height(46).backgroundColor(Color.Transparent)
+        .accessibilityText(this.guidance ? this.l10n.t('回到当前位置') :
+          this.following ? this.l10n.t('停止跟随并隐藏位置') : this.l10n.t('跟随当前位置'))
+        .onClick(() => { this.dismissDockPopups(); this.perform('locate'); })
+      }.layoutWeight(1).height(48).justifyContent(FlexAlign.End).padding({ right: 4 })
+    }.width('100%').constraintSize({ maxWidth: 600 })
+  }
+
+  @Builder
   private dock() {
     Column() {
       Row() {
         Row().width(34).height(4).borderRadius(2).backgroundColor($r('app.color.muted')).opacity(0.3)
       }.height(12).width('100%').justifyContent(FlexAlign.Center)
       .accessibilityText(this.compact ? this.l10n.t('展开工具栏') : this.l10n.t('收起工具栏')).onClick(() => this.fold(!this.compact))
-      Row() {
-        Row({ space: 5 }) {
-          LevelRing({ progress: ringProgress(this.area, this.session, this.ringMode) })
-          Column({ space: 2 }) {
-            Row({ space: 4 }) {
-              Text(this.database).fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.muted'))
-                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
-              SymbolGlyph($r('sys.symbol.chevron_up')).fontSize(9).fontColor([$r('app.color.muted')])
-            }
-            Text(this.metric(this.showCoverage)).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
-              .maxLines(1).minFontSize(9).maxFontSize(14)
-          }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-        }.height(48).layoutWeight(1).padding({ left: 10 }).accessibilityGroup(true)
-        .accessibilityText(this.l10n.t('{0}，等级 {1}，本级进度 {2}，{3} {4}', this.database, level(this.area).rank,
-          formatLevelPercent(level(this.area).percent), this.l10n.t(this.showCoverage ? '覆盖率' : '探索面积'),
-          this.metric(this.showCoverage)) + (this.ringMode === '仅等级' ? '' : this.l10n.t('，') + this.ringDescription()))
-        .accessibilityDescription(this.l10n.t('查看探索摘要、切换数据库或底栏指标'))
-        .onClick(() => { this.showSignal = false; this.showSummary = !this.showSummary; })
-        .bindPopup(this.showSummary, {
-          builder: this.summary(), placement: Placement.TopLeft, enableArrow: true, autoCancel: true, mask: false,
-          targetSpace: 18, width: 276, radius: 18, popupColor: $r('app.color.surface'),
-          onStateChange: (event: PopupStateChangeParam) => { if (!event.isVisible) this.showSummary = false; }
-        })
-        RecordButton({ running: this.running, paused: this.wifiPaused, pending: this.pending,
-          toggle: () => this.toggleRecord(false), confirmToggle: () => this.toggleRecord(true),
-          hint: (text: string) => this.toast(text) })
-        Row() {
-          Row({ space: 4 }) {
-            if (this.running) {
-              Column({ space: 2 }) {
-                Text('+' + this.session.gained.toFixed(1) + ' m²').fontColor($r('app.color.blue'))
-                  .maxLines(1).minFontSize(9).maxFontSize(12)
-                Text(duration(this.elapsed)).fontColor($r('app.color.ink')).fontWeight(FontWeight.Medium)
-                  .maxLines(1).minFontSize(10).maxFontSize(15)
-              }.alignItems(HorizontalAlign.End).layoutWeight(1)
-            }
-            Row() {
-              this.signalIcon()
-            }.height(46)
-            .bindPopup(this.showSignal, {
-              builder: this.signalSummary(), placement: Placement.TopRight, enableArrow: true, autoCancel: true, mask: false,
-              targetSpace: 18, offset: { x: 14, y: 0 }, width: 280, radius: 18, popupColor: $r('app.color.surface'),
-              onStateChange: (event: PopupStateChangeParam) => { if (!event.isVisible) this.showSignal = false; }
-            })
-          }.layoutWeight(1).height(46).justifyContent(FlexAlign.End).padding({ right: 2 })
-          .accessibilityGroup(true).accessibilityText(this.signalDescription() + (this.running ?
-            this.l10n.t('，本次新增 {0} 平方米，记录时长 {1}', this.session.gained.toFixed(1), duration(this.elapsed)) : ''))
-          .accessibilityDescription(this.l10n.t('查看定位精度、卫星信号和后台权限，切换记录模式'))
-          .onClick(() => { this.showSignal = !this.showSignal; })
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph(this.following ? $r('sys.symbol.location_north_up_right_fill') : $r('sys.symbol.location_north_up_right'))
-              .fontSize(22).fontColor([$r('app.color.blue')])
-          }.width(44).height(46).backgroundColor(Color.Transparent)
-          .accessibilityText(this.following ? this.l10n.t('停止跟随并隐藏位置') : this.l10n.t('跟随当前位置')).onClick(() => this.perform('locate'))
-        }.layoutWeight(1).height(48).justifyContent(FlexAlign.End).padding({ right: 4 })
-      }.width('100%').constraintSize({ maxWidth: 600 })
+      this.recordingRow()
       Row() {
         this.tab($r('sys.symbol.map'), this.l10n.t('地图，收起工具栏'), () => this.fold(true), true)
         this.tab($r('sys.symbol.histogram'), this.l10n.t('探索与定位'), () => this.openInsights())
@@ -1261,6 +1273,29 @@ struct Index {
   }
 
   @Builder
+  private routeDock() {
+    Column({ space: 8 }) {
+      RoutePanel({ scene: this.scene!, draft: this.draft!, busy: !!this.vault.busy || this.pending,
+        mapHeight: this.mapHeight, panelHeight: this.routeHeight, guidance: this.guidance,
+        guide: (route: IRoute) => this.guideRoute(route), close: () => this.exitRoute(),
+        output: (merge: boolean, data: () => Promise<Uint8Array>) => this.routeOutput(merge, data) })
+      if (this.guidance) {
+        this.recordingRow()
+      }
+    }.width('100%').backgroundColor($r('app.color.surface')).borderRadius({ topLeft: 18, topRight: 18 })
+    .padding({ left: this.getUIContext().px2vp(this.safeLeft), right: this.getUIContext().px2vp(this.safeRight),
+      top: 6, bottom: this.getUIContext().px2vp(this.bottom) + (this.guidance ? 5 : 10) })
+    .shadow({ radius: 15, color: '#24112338', offsetY: -1 })
+    .onAreaChange((_: Area, area: Area) => {
+      const height = this.getUIContext().vp2px(Number(area.height));
+      if (this.planning && height > 0 && height !== this.routeHeight) {
+        this.routeHeight = height;
+        this.insetsChanged();
+      }
+    })
+  }
+
+  @Builder
   private mapPage() {
     Stack({ alignContent: Alignment.Bottom }) {
       MapComponent({ mapOptions: this.scene!.options, mapCallback: this.scene!.ready })
@@ -1269,13 +1304,13 @@ struct Index {
         .linearGradient({ direction: GradientDirection.Bottom, colors: [
           [this.style.white ? '#E6FFFFFF' : '#CB0B1F33', 0], [this.style.white ? '#00FFFFFF' : '#000B1F33', 1]
         ] }).position({ top: 0, left: 0 }).hitTestBehavior(HitTestMode.None)
+      // Dismiss a popup on a map tap without also folding the dock or selecting a route point.
+      if (this.showSummary || this.showSignal) {
+        Row().width('100%').height('100%').hitTestBehavior(HitTestMode.Block)
+          .onClick(() => this.dismissDockPopups())
+      }
       if (this.planning) {
-        RoutePanel({ scene: this.scene!, draft: this.draft!, busy: !!this.vault.busy || this.pending, mapHeight: this.mapHeight,
-          guidance: this.guidance, following: this.following, running: this.running, paused: this.wifiPaused,
-          guide: (route: IRoute) => this.guideRoute(route), record: () => this.toggleRecord(true),
-          follow: () => { this.scene!.track(true); this.mapVisibility(); },
-          close: () => this.exitRoute(),
-          output: (merge: boolean, data: () => Promise<Uint8Array>) => this.routeOutput(merge, data) })
+        this.routeDock()
       } else if (this.editing) {
         if (this.edit instanceof Drawing) {
           DrawingPanel({ edit: this.edit as Drawing, scene: this.scene!, busy: !!this.vault.busy,
@@ -1285,12 +1320,6 @@ struct Index {
             save: () => this.saveEdit(), cancel: () => this.cancelEdit() })
         }
       } else {
-        // Keep taps outside the popups available to the dock, but avoid
-        // folding the toolbar when a tap on the map dismisses a popup.
-        if (this.showSummary || this.showSignal) {
-          Row().width('100%').height('100%').hitTestBehavior(HitTestMode.Block)
-            .onClick(() => this.dismissDockPopups())
-        }
         this.dock()
       }
     }.height('100%').width('100%')

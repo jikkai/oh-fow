@@ -16,14 +16,10 @@ export struct RoutePanel {
   @Require close: () => void = () => {};
   @Require output: (merge: boolean, data: () => Promise<Uint8Array>) => void = () => {};
   @Require guide: (route: IRoute) => void = () => {};
-  @Require record: () => void = () => {};
-  @Require follow: () => void = () => {};
   @Prop guidance?: IGuidance = undefined;
-  @Prop following: boolean = false;
-  @Prop running: boolean = false;
-  @Prop paused: boolean = false;
   @Prop busy: boolean = false;
   @Prop mapHeight: number = 640;
+  @Prop panelHeight: number = 0;
   @StorageLink('statusBarHeight') top: number = 0;
   @StorageLink('safeLeft') left: number = 0;
   @StorageLink('safeRight') right: number = 0;
@@ -33,11 +29,11 @@ export struct RoutePanel {
   @State route?: IRoute = undefined;
   @State steps: ITransitStep[] = [];
   @State itinerary: boolean = false;
+  @State instructionWidth: number = 0;
   @State working: boolean = false;
   @State failed: boolean = false;
   private layer?: RouteLayer;
   private request = 0;
-  private panelHeight = 0;
 
   aboutToAppear(): void {
     this.layer = this.scene!.startRoute((point: IPoint) => {
@@ -170,8 +166,17 @@ export struct RoutePanel {
 
   private instruction(info: IGuidance): string {
     const cue = info.cue(this.l10n);
-    if (info.state === '沿线行进') return cue;
+    if (info.state === '前往路线' || info.state === '沿线行进') return cue;
     return this.l10n.t(info.state) + (cue ? ' · ' + cue : '');
+  }
+
+  private instructionLines(info: IGuidance): number {
+    if (!this.instructionWidth) return 1;
+    const ui = this.getUIContext();
+    const width = ui.getMeasureUtils().measureText({
+      textContent: this.instruction(info), fontSize: 14, fontWeight: FontWeight.Bold
+    });
+    return width <= ui.vp2px(this.instructionWidth) ? 1 : 2;
   }
 
   private lines(): string {
@@ -223,30 +228,26 @@ export struct RoutePanel {
     Row({ space: 4 }) {
       Column({ space: 3 }) {
         Text(this.instruction(this.guidance!))
-          .minFontSize(14).maxFontSize(20).maxLines(2).fontWeight(FontWeight.Bold)
+          .minFontSize(14).maxFontSize(20).maxLines(this.instructionLines(this.guidance!)).fontWeight(FontWeight.Bold)
+          .wordBreak(WordBreak.NORMAL).lineBreakStrategy(LineBreakStrategy.BALANCED)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(this.guidance!.state === '偏离路线' ? $r('app.color.warning') : $r('app.color.ink'))
         Text(this.progressText(this.guidance!)).minFontSize(11).maxFontSize(14).maxLines(1)
           .fontColor($r('app.color.muted'))
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      .onSizeChange((_: SizeOptions, size: SizeOptions) => { this.instructionWidth = Number(size.width); })
       if (this.steps.length) {
         this.tool($r('sys.symbol.bus_fill'), this.l10n.t('查看乘车详情'), () => true, () => { this.itinerary = true; })
       }
       this.overview()
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph(this.following ? $r('sys.symbol.location_north_up_right_fill') : $r('sys.symbol.location_north_up_right'))
-          .fontSize(20).fontColor([$r('app.color.blue')])
-      }.width(40).height(40).backgroundColor($r('app.color.soft')).accessibilityText(this.l10n.t('回到当前位置'))
-        .onClick(() => this.follow())
+      Button({ type: ButtonType.Capsule }) {
+        Text(this.l10n.t('结束导航')).fontWeight(FontWeight.Medium).maxLines(1).minFontSize(12).maxFontSize(14)
+          .fontColor($r('app.color.red'))
+      }.height(40).padding({ left: 12, right: 12 }).constraintSize({ maxWidth: '32%' })
+      .backgroundColor($r('app.color.canvas')).accessibilityText(this.l10n.t('结束导航')).onClick(() => this.close())
     }.constraintSize({ minHeight: 52 }).width('100%')
     Progress({ value: this.guidance!.fraction * 100, total: 100, type: ProgressType.Linear })
       .width('100%').height(4).style({ strokeWidth: 4 }).color($r('app.color.blue')).backgroundColor($r('app.color.separator'))
-    Row({ space: 10 }) {
-      Button(this.running ? (this.paused ? this.l10n.t('记录已暂停') : this.l10n.t('停止记录')) : this.l10n.t('记录探索'))
-        .height(44).layoutWeight(1).fontSize(15).fontColor(this.running ? $r('app.color.red') : $r('app.color.blue'))
-        .backgroundColor($r('app.color.canvas')).onClick(() => this.record())
-      this.action(this.l10n.t('结束导航'), true, () => this.close())
-    }.width('100%')
   }
 
   @Builder
@@ -300,16 +301,9 @@ export struct RoutePanel {
       } else {
         this.planner()
       }
-    }.width('100%').enabled(!this.busy).backgroundColor($r('app.color.surface'))
-    .borderRadius({ topLeft: 18, topRight: 18 })
-    .padding({ left: this.getUIContext().px2vp(this.left) + 16, right: this.getUIContext().px2vp(this.right) + 16,
-      top: 6, bottom: this.getUIContext().px2vp(this.bottom) + 10 })
-    .shadow({ radius: 15, color: '#24112338', offsetY: -1 })
+    }.width('100%').enabled(!this.busy).padding({ left: 16, right: 16 })
     .bindSheet($$this.itinerary, this.journey(), {
       preferType: SheetType.BOTTOM, height: SheetSize.FIT_CONTENT, showClose: false, backgroundColor: $r('app.color.surface')
-    })
-    .onAreaChange((_old: Area, area: Area) => {
-      this.panelHeight = this.getUIContext().vp2px(Number(area.height));
     })
   }
 }
