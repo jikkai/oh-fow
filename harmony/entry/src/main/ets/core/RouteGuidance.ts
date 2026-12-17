@@ -68,6 +68,7 @@ function towards(position: IPoint, target: IPoint): string {
 export class RouteGuidance {
   private edges: IEdge[] = [];
   private cues: ICue[] = [];
+  private segmentEnds: number[] = [];
   private length = 0;
   readonly route: IRoute;
   private lastTime = 0;
@@ -89,7 +90,7 @@ export class RouteGuidance {
         const scale = Math.cos((start.latitude + end.latitude) * Math.PI / 360);
         const angle = direction(dx * scale, dy);
         const previous = this.edges[this.edges.length - 1];
-        if (previous) {
+        if (previous && !route.transit) {
           const turn = wrap(angle - previous.angle);
           if (previous.segment !== segment) {
             this.cues.push({ offset: this.length, action: '前往下一段' });
@@ -101,6 +102,7 @@ export class RouteGuidance {
         this.edges.push({ segment, index, start, dx, dy, scale, length, offset: this.length, angle });
         this.length += length;
       }
+      this.segmentEnds.push(this.length);
     }
     if (!this.length) throw new Error('路线缺少有效路段，请重新规划。');
   }
@@ -165,6 +167,15 @@ export class RouteGuidance {
       this.match = { segment: edge.segment, index: edge.index, foot, along };
     }
     const remaining = this.length - this.match.along;
+    if (this.route.transit) {
+      const current = this.route.transit[this.match.segment];
+      const next = this.route.transit[this.match.segment + 1];
+      const left = routeLength(Math.max(0, this.segmentEnds[this.match.segment] - this.match.along));
+      const cue = current.kind === '公交' ?
+        (current.line || '公交') + ' · ' + (current.to ? current.to + '下车' : left + ' 后下车') :
+        '步行 ' + left + (next?.kind === '公交' ? ' · 乘' + (next.line || '公交') : next ? ' 至途经点' : ' 至终点');
+      return this.result('沿线行进', cue);
+    }
     const next = this.cues.find(item => item.offset > this.match!.along + 2);
     const cue = next ? routeLength(next.offset - this.match.along) + ' 后' + next.action :
       remaining > threshold ? '沿线前往终点' : '接近终点';

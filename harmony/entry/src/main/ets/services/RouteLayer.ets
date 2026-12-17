@@ -1,16 +1,70 @@
 import type { common } from '@kit.AbilityKit';
 import type { BusinessError } from '@kit.BasicServicesKit';
 import type { IFix, IPoint } from '../core/Fog';
-import type { IRoute, RouteMode } from '../core/Route';
+import type { IRoute, ITransitStep, RouteMode } from '../core/Route';
 import type { IGuidance } from '../core/RouteGuidance';
 import { util } from '@kit.ArkTS';
 import { map, mapCommon, navi } from '@kit.MapKit';
+import { distance } from '../core/Fog';
 import { encodeGpx } from '../core/Gpx';
 import { routeSegments, toWgs84 } from '../core/Route';
 import { RouteGuidance } from '../core/RouteGuidance';
 
 const ROUTE_COLOR = 0xFF0068F1;
+const WALK_COLOR = 0xFF00847E;
 const TRAVELED_COLOR = 0xFF8394A8;
+
+function segmentColor(route: IRoute, index: number): number {
+  return route.transit?.[index].kind === '步行' ? WALK_COLOR : ROUTE_COLOR;
+}
+
+// Reject an entire alternative if any leg is an unknown mode or a subway.
+// Never connect stations by straight lines when the service omits geometry.
+function busRoute(route: navi.TransitRoute): IRoute | undefined {
+  let meters = 0;
+  let seconds = 0;
+  let timed = true;
+  const transit: ITransitStep[] = [];
+  const segments: IPoint[][] = [];
+  for (const section of route.sections) {
+    const bus = section.transitSection;
+    const walk = section.pedestrianSection;
+    if (section.type === 'transit') {
+      if (walk || bus?.transport?.mode !== navi.TransitMode.BUS) return undefined;
+    } else if (section.type !== 'pedestrian' || !walk || bus) return undefined;
+    const part = bus ?? walk!;
+    const summary = part.travelSummary;
+    if (!part.polyline || part.polyline.length < 2) {
+      if (walk && summary?.length === 0 && distance(walk.departure.place.location, walk.arrival.place.location) < 1) continue;
+      return undefined;
+    }
+    let line: IPoint[];
+    try {
+      line = routeSegments([part.polyline])[0];
+    } catch {
+      return undefined;
+    }
+    let length = summary?.length ?? 0;
+    if (!Number.isFinite(length) || length <= 0) {
+      length = 0;
+      for (let i = 1; i < line.length; i++) length += distance(line[i - 1], line[i]);
+    }
+    if (summary && summary.duration >= 0) seconds += summary.duration + (summary.waitTime ?? 0);
+    else timed = false;
+    meters += length;
+    segments.push(line);
+    if (bus) {
+      transit.push({ kind: '公交', meters: length, line: bus.transport?.name, direction: bus.transport?.headsign,
+        from: bus.departure.place.name, to: bus.arrival.place.name,
+        stops: bus.intermediateStops ? bus.intermediateStops.length + 1 : undefined });
+    } else {
+      transit.push({ kind: '步行', meters: length });
+    }
+  }
+  if (!transit.some(step => step.kind === '公交')) return undefined;
+  const total = route.busSortInfo?.totalCost ?? 0;
+  return { segments, transit, meters, seconds: total > 0 ? total : timed ? seconds : 0 };
+}
 
 function routeError(code: number): string {
   if (code === 1002600002) return '无法连接地图服务，请检查网络。';
@@ -53,7 +107,25 @@ export class RouteLayer {
     this.tap = tap;
   }
 
-  directions = async (mode: RouteMode, start: IPoint, end: IPoint): Promise<IRoute> => {
+  directions = async (mode: RouteMode, start: IPoint, end: IPoint, departureTime?: number): Promise<IRoute> => {
+    if (mode === '公交') {
+      const query: navi.TransitRouteParams = { origin: start, destination: end, preference: 5 };
+      if (departureTime !== undefined) query.departureTime = departureTime;
+      let result: navi.TransitRouteResult;
+      try {
+        result = await navi.getTransitRoutes(this.context, query);
+      } catch (error) {
+        const code = Number((error as BusinessError).code);
+        if (code === 1002602004) throw new Error('跨城公交的起终点直线距离不能超过 100 公里。');
+        if (code === 1002602002) throw new Error('公交规划仅支持中国大陆。');
+        throw new Error(routeError(code));
+      }
+      for (const candidate of result.routes ?? []) {
+        const route = busRoute(candidate);
+        if (route) return route;
+      }
+      throw new Error('未找到不含地铁的完整公交路线，请调整选点。');
+    }
     const params: navi.RouteParams = { origins: [start], destination: end };
     let result: navi.RouteResult;
     try {
@@ -150,12 +222,13 @@ export class RouteLayer {
 
   endGuidance(): void {
     if (!this.guide) return;
+    const route = this.guide.route;
     clearTimeout(this.expires);
     this.changed = undefined;
     this.guide = undefined;
     this.progress?.remove();
     this.progress = undefined;
-    for (let i = 0; i < this.completed; i++) this.strokes[i].setColor(ROUTE_COLOR);
+    for (let i = 0; i < this.completed; i++) this.strokes[i].setColor(segmentColor(route, i));
     this.completed = 0;
     if (this.view) {
       try { this.controller.moveCamera(map.newLatLng(this.view.target, this.view.zoom)); }
@@ -201,10 +274,11 @@ export class RouteLayer {
   async draw(route: IRoute, density: number): Promise<void> {
     const id = this.generation;
     this.width = 4 * density;
-    for (const points of route.segments) {
+    for (let segment = 0; segment < route.segments.length; segment++) {
+      const points = route.segments[segment];
       for (let i = 0; i < 2; i++) {
         const line = await this.controller.addPolyline({
-          points, color: i === 0 ? 0xE6FFFFFF : ROUTE_COLOR, width: i === 0 ? 7 * density : this.width,
+          points, color: i === 0 ? 0xE6FFFFFF : segmentColor(route, segment), width: i === 0 ? 7 * density : this.width,
           zIndex: 6 + i, clickable: false
         });
         if (id !== this.generation) { line.remove(); return; }

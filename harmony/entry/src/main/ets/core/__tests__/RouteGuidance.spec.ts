@@ -104,3 +104,15 @@ test('short routes and dateline crossings do not auto-finish at the start', () =
     meters: 2200, seconds: 0 });
   assert.equal(Math.round(at(coast, { latitude: 10, longitude: -180 }, 1000).meters), 1100);
 });
+
+test('bus guidance announces boarding and alighting instead of a turn on the bus', () => {
+  const route = new RouteGuidance({
+    segments: [[point(0), point(100)], [point(100), point(200), point(200, 100)], [point(200, 100), point(300, 100)]],
+    transit: [{ kind: '步行', meters: 100 }, { kind: '公交', line: '927路', to: '上海站', meters: 200 },
+      { kind: '步行', meters: 100 }],
+    meters: 400, seconds: 300
+  });
+  assert.equal(at(route, point(20), 1000).cue, '步行 80 m · 乘927路');
+  assert.equal(at(route, point(170), 2000).cue, '927路 · 上海站下车');
+  assert.equal(at(route, point(250, 100), 3000).cue, '步行 50 m 至终点');
+});

@@ -71,6 +71,7 @@ struct Index {
   @State editing: boolean = false;
   private edit?: Eraser | Drawing;
   @State planning: boolean = false;
+  @State mapHeight: number = 640;
   @State guidance?: IGuidance = undefined;
   private wasHidden = false;
   private draft?: RouteDraft;
@@ -1244,7 +1245,7 @@ struct Index {
           [this.style.white ? '#E6FFFFFF' : '#CB0B1F33', 0], [this.style.white ? '#00FFFFFF' : '#000B1F33', 1]
         ] }).position({ top: 0, left: 0 }).hitTestBehavior(HitTestMode.None)
       if (this.planning) {
-        RoutePanel({ scene: this.scene!, draft: this.draft!, busy: !!this.vault.busy || this.pending,
+        RoutePanel({ scene: this.scene!, draft: this.draft!, busy: !!this.vault.busy || this.pending, mapHeight: this.mapHeight,
           guidance: this.guidance, following: this.following, running: this.running, paused: this.wifiPaused,
           guide: (route: IRoute) => this.guideRoute(route), record: () => this.toggleRecord(true),
           follow: () => { this.scene!.track(true); this.mapVisibility(); },
@@ -1268,7 +1269,10 @@ struct Index {
         this.dock()
       }
     }.height('100%').width('100%')
-    .onAreaChange(() => this.scene?.displayChanged())
+    .onAreaChange((_: Area, area: Area) => {
+      this.mapHeight = Number(area.height);
+      this.scene?.displayChanged();
+    })
     .bindSheet(this.showPanel, this.panel(), {
       preferType: SheetType.BOTTOM, height: SheetSize.FIT_CONTENT, showClose: false, backgroundColor: $r('app.color.surface'),
       onWillDisappear: () => { this.panelClosing = true; this.showPanel = false; },

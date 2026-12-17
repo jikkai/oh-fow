@@ -1,10 +1,11 @@
 import type { IPoint } from '../core/Fog';
-import type { IRoute, RouteDraft, RouteMode } from '../core/Route';
+import type { IRoute, ITransitStep, RouteDraft, RouteMode } from '../core/Route';
 import type { IGuidance } from '../core/RouteGuidance';
 import type { MapScene } from '../services/MapScene';
 import type { RouteLayer } from '../services/RouteLayer';
 import { routeLength, routeTime } from '../core/RouteGuidance';
 import { showNotice } from './Feedback';
+import { SheetHeading } from './SheetHeading';
 
 @Component
 export struct RoutePanel {
@@ -20,6 +21,7 @@ export struct RoutePanel {
   @Prop running: boolean = false;
   @Prop paused: boolean = false;
   @Prop busy: boolean = false;
+  @Prop mapHeight: number = 640;
   @StorageLink('statusBarHeight') top: number = 0;
   @StorageLink('safeLeft') left: number = 0;
   @StorageLink('safeRight') right: number = 0;
@@ -27,6 +29,8 @@ export struct RoutePanel {
   @State mode: RouteMode = '步行';
   @State count: number = 0;
   @State summary: string = '';
+  @State steps: ITransitStep[] = [];
+  @State itinerary: boolean = false;
   @State working: boolean = false;
   @State failed: boolean = false;
   private layer?: RouteLayer;
@@ -61,6 +65,8 @@ export struct RoutePanel {
     this.count = this.draft!.points.length;
     this.mode = this.draft!.mode;
     this.route = undefined;
+    this.steps = [];
+    this.itinerary = false;
     this.summary = '';
     this.failed = false;
     this.working = this.count > 1;
@@ -81,8 +87,9 @@ export struct RoutePanel {
     await layer.draw(route, this.getUIContext().vp2px(1));
     if (current !== this.request) return;
     this.route = route;
+    this.steps = route.transit ?? [];
     const time = routeTime(route.seconds);
-    this.summary = routeLength(route.meters) + (time ? ' · ' + time : '') + ' · ' + this.count + ' 点';
+    this.summary = routeLength(route.meters) + (time ? ' · ' + time : '') + (this.steps.length ? '' : ' · ' + this.count + ' 点');
     this.working = false;
   }
 
@@ -156,6 +163,50 @@ export struct RoutePanel {
     return '剩余 ' + routeLength(info.meters) + (time ? ' · 约 ' + time : '');
   }
 
+  private lines(): string {
+    return this.steps.filter(step => step.kind === '公交').map(step => step.line || '公交').join(' → ');
+  }
+
+  @Builder
+  private journey() {
+    Column() {
+      SheetHeading({ title: '公交 · 不坐地铁', detail: this.summary, close: () => { this.itinerary = false; } })
+      Scroll() {
+        Column({ space: 8 }) {
+          ForEach(this.steps, (step: ITransitStep) => {
+            Row({ space: 12 }) {
+              if (step.kind === '步行') {
+                SymbolGlyph($r('sys.symbol.figure_walk')).fontSize(17).fontColor([$r('app.color.muted')]).width(24)
+                Text('步行 ' + routeLength(step.meters)).fontSize(14).fontColor($r('app.color.muted'))
+              } else {
+                SymbolGlyph($r('sys.symbol.bus_fill')).fontSize(20).fontColor([$r('app.color.blue')]).width(24)
+                Column({ space: 5 }) {
+                  Row({ space: 8 }) {
+                    Text(step.line || '公交').fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.blue'))
+                      .layoutWeight(1)
+                    Text(step.stops ? step.stops + ' 站' : routeLength(step.meters))
+                      .fontSize(14).fontColor($r('app.color.muted'))
+                  }.width('100%')
+                  if (step.direction && !step.line?.includes(step.direction)) {
+                    Text('开往' + step.direction).fontSize(13).fontColor($r('app.color.muted'))
+                  }
+                  if (step.from && step.to) {
+                    Text(step.from + ' → ' + step.to).fontSize(15).fontColor($r('app.color.ink'))
+                  } else if (step.from || step.to) {
+                    Text(step.from ? step.from + '上车' : step.to + '下车').fontSize(15).fontColor($r('app.color.ink'))
+                  }
+                }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              }
+            }.width('100%').padding({ left: 12, right: 14, top: step.kind === '公交' ? 12 : 5,
+              bottom: step.kind === '公交' ? 12 : 5 }).borderRadius(14)
+              .backgroundColor(step.kind === '公交' ? $r('app.color.canvas') : Color.Transparent)
+          })
+        }.width('100%').padding({ left: 14, right: 14 })
+      }.width('100%').constraintSize({ maxHeight: Math.max(96, this.mapHeight * 0.78 - 100) })
+        .edgeEffect(EdgeEffect.None).align(Alignment.Top)
+    }.width('100%').padding({ bottom: this.getUIContext().px2vp(this.bottom) + 10 })
+  }
+
   @Builder
   private navigation() {
     Row({ space: 4 }) {
@@ -163,10 +214,14 @@ export struct RoutePanel {
         Text(this.guidance!.state === '沿线行进' ? this.guidance!.cue :
           this.guidance!.state + (this.guidance!.cue ? ' · ' + this.guidance!.cue : ''))
           .minFontSize(14).maxFontSize(20).maxLines(1).fontWeight(FontWeight.Bold)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor(this.guidance!.state === '偏离路线' ? $r('app.color.warning') : $r('app.color.ink'))
         Text(this.progressText(this.guidance!)).minFontSize(11).maxFontSize(14).maxLines(1)
           .fontColor($r('app.color.muted'))
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      if (this.steps.length) {
+        this.tool($r('sys.symbol.bus_fill'), '查看乘车详情', () => true, () => { this.itinerary = true; })
+      }
       this.overview()
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph(this.following ? $r('sys.symbol.location_north_up_right_fill') : $r('sys.symbol.location_north_up_right'))
@@ -191,8 +246,19 @@ export struct RoutePanel {
         Button('重新规划').height(36).fontSize(14).fontColor($r('app.color.blue')).backgroundColor($r('app.color.soft'))
           .onClick(() => this.update())
         Blank()
+      } else if (this.steps.length) {
+        Row({ space: 5 }) {
+          Column({ space: 1 }) {
+            Text(this.lines()).fontColor($r('app.color.blue')).fontWeight(FontWeight.Bold).fontSize(15)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(this.summary).fontColor($r('app.color.muted')).minFontSize(11).maxFontSize(13).maxLines(1)
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(12).fontColor([$r('app.color.blue')])
+        }.layoutWeight(1).height(40).padding({ right: 8 }).accessibilityText(this.lines() + '，查看乘车详情')
+          .onClick(() => { this.itinerary = true; })
       } else {
-        Text(this.working ? '正在规划…' : this.summary || (this.count ? '点地图选择终点' : '点地图选择起点'))
+        Text(this.working ? (this.mode === '公交' ? '正在规划 · 不坐地铁' : '正在规划…') :
+          this.summary || (this.count ? '点地图选择终点' : '点地图选择起点') + (this.mode === '公交' ? ' · 不坐地铁' : ''))
           .fontWeight(FontWeight.Bold).minFontSize(12).maxFontSize(16).maxLines(1)
           .fontColor($r('app.color.ink')).layoutWeight(1)
       }
@@ -208,6 +274,7 @@ export struct RoutePanel {
       this.travel('步行', $r('sys.symbol.figure_walk'))
       this.travel('骑行', $r('sys.symbol.bicycle'))
       this.travel('驾车', $r('sys.symbol.car_fill'))
+      this.travel('公交', $r('sys.symbol.bus_fill'))
     }.width('100%').padding(3).borderRadius(14).backgroundColor($r('app.color.canvas'))
     Row({ space: 8 }) {
       this.action('导出 GPX', false, () => this.save(false))
@@ -228,6 +295,9 @@ export struct RoutePanel {
     .padding({ left: this.getUIContext().px2vp(this.left) + 16, right: this.getUIContext().px2vp(this.right) + 16,
       top: 6, bottom: this.getUIContext().px2vp(this.bottom) + 10 })
     .shadow({ radius: 15, color: '#24112338', offsetY: -1 })
+    .bindSheet($$this.itinerary, this.journey(), {
+      preferType: SheetType.BOTTOM, height: SheetSize.FIT_CONTENT, showClose: false, backgroundColor: $r('app.color.surface')
+    })
     .onAreaChange((_old: Area, area: Area) => {
       this.panelHeight = this.getUIContext().vp2px(Number(area.height));
     })

@@ -1,15 +1,27 @@
 import type { IPoint } from './Fog';
 import { distance, LIMIT } from './Fog';
 
-export type RouteMode = '步行' | '骑行' | '驾车';
+export type RouteMode = '步行' | '骑行' | '驾车' | '公交';
+
+export interface ITransitStep {
+  kind: '步行' | '公交';
+  meters: number;
+  line?: string;
+  direction?: string;
+  from?: string;
+  to?: string;
+  stops?: number;
+}
 
 export interface IRoute {
   segments: IPoint[][];
   meters: number;
   seconds: number;
+  // One step per segment, so that an interchange cannot become a road turn.
+  transit?: ITransitStep[];
 }
 
-export type RouteProvider = (mode: RouteMode, start: IPoint, end: IPoint) => Promise<IRoute>;
+export type RouteProvider = (mode: RouteMode, start: IPoint, end: IPoint, departureTime?: number) => Promise<IRoute>;
 export type Rectify = (points: IPoint[]) => Promise<IPoint[]>;
 
 function valid(point: IPoint): boolean {
@@ -78,26 +90,41 @@ export class RouteDraft {
     this.revision++;
   }
 
-  // Only resolve new legs. Mode changes and undo invalidate in-flight responses.
+  // Road legs are reusable. Bus connections depend on the departure time
+  // and the arrival at each preceding waypoint.
   async plan(provider: RouteProvider): Promise<IRoute | undefined> {
     if (this.points.length < 2) return undefined;
     const revision = ++this.revision;
+    const transit = this.mode === '公交';
+    if (transit) this.legs = [];
+    let departureTime: number | undefined = undefined;
     for (let i = this.legs.length; i < this.points.length - 1; i++) {
       const start = this.points[i];
       const end = this.points[i + 1];
-      const leg = await provider(this.mode, start, end);
+      const leg = await provider(this.mode, start, end, departureTime);
       if (revision !== this.revision) return undefined;
       if (!leg.segments.length || !(leg.meters > 0)) throw new Error('未找到路线，请调整选点。');
+      if (transit) {
+        if (leg.transit?.length !== leg.segments.length || !leg.transit.some(step => step.kind === '公交')) {
+          throw new Error('未找到不含地铁的公交路线，请调整选点。');
+        }
+        departureTime = Math.max(departureTime ?? 0, Math.ceil(Date.now() / 1000)) + Math.ceil(leg.seconds);
+      }
       this.legs.push(leg);
     }
     let meters = 0;
     let seconds = 0;
+    let timed = true;
     const lines: IPoint[][] = [];
+    const steps: ITransitStep[] = [];
     for (const leg of this.legs) {
       meters += leg.meters;
       seconds += leg.seconds;
+      if (leg.seconds <= 0) timed = false;
       for (const line of leg.segments) lines.push(line);
+      if (leg.transit) steps.push(...leg.transit);
     }
+    if (transit) return { segments: lines, meters, seconds: timed ? seconds : 0, transit: steps };
     return { segments: routeSegments(lines), meters, seconds };
   }
 }
