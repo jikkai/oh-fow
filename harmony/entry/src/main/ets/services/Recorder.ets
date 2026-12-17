@@ -7,6 +7,7 @@ import type { ISession, Storage } from './Storage';
 import { abilityAccessCtrl, wantAgent } from '@kit.AbilityKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { geoLocationManager } from '@kit.LocationKit';
+import { level } from '../core/Fog';
 import { GAP_MS, Trail } from '../core/Trail';
 import { displayable } from '../core/Tracking';
 import { wifiRule } from '../core/WifiRule';
@@ -180,7 +181,7 @@ export class Recorder implements IRecordingState {
 
   private sessionAt(now: number, active: boolean): ISession {
     const old = this.store.session;
-    return { active, started: old.started, saved: now, elapsed: this.elapsed(now), gained: old.gained,
+    return { active, started: old.started, saved: now, elapsed: this.elapsed(now), gained: old.gained, startRank: old.startRank,
       samples: this.samples, accepted: this.accepted, gapTime: this.gapTime,
       lastFix: this.lastFix, breaks: this.breaks, filtered: this.filtered };
   }
@@ -227,6 +228,7 @@ export class Recorder implements IRecordingState {
       this.gaps = [];
       this.acceptedPoint = undefined;
       this.store.persist({ active: true, started: last.started || now, saved: now, elapsed: last.elapsed,
+        startRank: last.startRank ?? level(Math.max(0, this.store.area - last.gained)).rank,
         samples: this.samples, accepted: this.accepted, gapTime: this.gapTime,
         gained: last.gained, lastFix: this.lastFix, breaks: this.breaks, filtered: this.filtered
       }, new Map<number, Uint8Array>(), this.store.area);
@@ -385,6 +387,7 @@ export class Recorder implements IRecordingState {
     const old = this.store.session;
     const last: ISession = this.running ? this.sessionAt(Date.now(), false) : {
       active: false, started: old.started, saved: old.saved, elapsed: old.elapsed, gained: old.gained,
+      startRank: old.startRank,
       samples: old.samples, accepted: old.accepted, gapTime: old.gapTime,
       lastFix: old.lastFix, breaks: old.breaks, filtered: old.filtered
     };

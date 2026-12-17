@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { reliable } from '../Fog';
 import { satelliteReport, signalStrength } from '../Satellites';
-import { displayable, followZoom, locationSignal } from '../Tracking';
+import { displayable, dockAccuracy, followZoom, locationSignal, motionReadings } from '../Tracking';
 
 test('following zooms in from the world view but keeps exact city and street zoom levels', () => {
   assert.equal(followZoom(9.99), 17);
@@ -19,6 +19,27 @@ test('a recent low-precision position can update the marker without adding to th
 });
 
 const point = { latitude: 31, longitude: 121, accuracy: 6.3, time: 10000, source: '卫星' };
+
+test('location details omit missing readings while preserving real zeroes and negative altitude', () => {
+  assert.deepEqual(motionReadings(point), []);
+  assert.deepEqual(motionReadings({ ...point, speed: -1, altitude: NaN, course: Infinity }), []);
+  assert.deepEqual(motionReadings({ ...point, speed: 0, altitude: 0 }), [
+    { label: '速度', value: '0.0 km/h' }, { label: '海拔', value: '0 m' }
+  ]);
+  assert.deepEqual(motionReadings({ ...point, speed: 5, altitude: -10, course: 359.9 }).map(m => m.value),
+    ['18.0 km/h', '-10 m', '0°']);
+});
+
+test('network accuracy with no participating satellites is identified as preview in satellite-only mode', () => {
+  const fix = { ...point, source: '网络', accuracy: 16 };
+  const signal = locationSignal(fix, point.time, 'preview', true, sky(40, [0, 0, 0]));
+  assert.equal(signal.otherPrecision, '16 m');
+  assert.equal(signal.satellitePrecision, '');
+  assert.equal(signal.level, 0);
+  assert.equal(dockAccuracy(signal, true), '');
+  assert.equal(dockAccuracy(locationSignal(fix, point.time, 'preview', false), false), '网络 ±16 m');
+});
+
 function sky(strength: number, flags?: number[]) {
   return satelliteReport({ satellitesNumber: 3, satelliteIds: [1, 2, 3], satelliteAdditionalInfo: flags,
     carrierToNoiseDensitys: [strength, 0, 55], altitudes: [10, 30, 75], azimuths: [0, 20, 40] }, point.time);
@@ -49,10 +70,11 @@ test('GNSS and RTK bars follow participating satellites, independently of accura
     const samples = [12, 18, 24, 41].map(strength =>
       locationSignal(fix, 11000, 'recording', true, sky(strength, [4, 4, 0])));
     assert.deepEqual(samples.map(sample => sample.level), [1, 2, 3, 4]);
-    assert.ok(samples.every(sample => sample.source === source && sample.precision === '7 m'));
+    assert.ok(samples.every(sample => sample.source === source && sample.satellitePrecision === '7 m'));
+    assert.ok(samples.every(sample => !sample.otherPrecision && dockAccuracy(sample, true) === source + ' ±7 m'));
     const imprecise = locationSignal({ ...fix, accuracy: 70 }, 11000, 'recording', true, sky(41, [4, 4, 0]));
     assert.equal(imprecise.level, samples[3].level);
-    assert.equal(imprecise.precision, '70 m');
+    assert.equal(imprecise.satellitePrecision, '70 m');
   }
 });
 
@@ -62,7 +84,7 @@ test('combined positioning follows the reported error even when GNSS signals are
       const samples = [4, 10, 10.1, 20, 20.1, 35, 35.1].map(accuracy =>
         locationSignal({ ...point, source, accuracy }, 11000, 'recording', false, report));
       assert.deepEqual(samples.map(sample => sample.level), [4, 4, 3, 3, 2, 2, 1]);
-      assert.equal(samples[0].precision, '4 m');
+      assert.equal(dockAccuracy(samples[0], false), (source || '来源未知') + ' ±4 m');
       assert.match(samples[0].quality, /精度/);
     }
   }
@@ -75,7 +97,9 @@ test('satellite-only mode drops bars on a provider switch without dropping the n
     assert.equal(signal.level, 0);
     assert.equal(signal.quality, '等待卫星定位');
     assert.equal(signal.source, source || '未知');
-    assert.equal(signal.precision, '7 m');
+    assert.equal(signal.otherPrecision, '7 m');
+    assert.equal(signal.satellitePrecision, '');
+    assert.equal(dockAccuracy(signal, true), '');
   }
 });
 
@@ -83,12 +107,14 @@ test('missing, unused and invalid satellite observations never produce bars, and
   for (const report of [undefined, sky(40), sky(40, [0, 0, 0]), sky(NaN, [4, 4, 0])]) {
     const signal = locationSignal(point, 11000, 'recording', true, report);
     assert.equal(signal.level, 0);
-    assert.equal(signal.precision, '7 m');
+    assert.equal(signal.satellitePrecision, '7 m');
+    assert.equal(signal.otherPrecision, '');
     assert.equal(signal.source, '卫星');
   }
   const expired = locationSignal(point, 21000, 'recording', true, sky(40, [4, 4, 4]));
   assert.equal(expired.level, 0);
-  assert.equal(expired.precision, '');
+  assert.equal(expired.satellitePrecision, '');
+  assert.equal(expired.otherPrecision, '');
   assert.equal(expired.source, '');
   assert.deepEqual(expired, locationSignal(undefined, 21000, 'recording', true));
 });
@@ -97,11 +123,11 @@ test('preview accuracy spans a stationary update gap without extending marker or
   const point = { latitude: 31, longitude: 121, accuracy: 14.8, time: 10000, source: '网络' };
   const next = point.time + 20000;
   assert.deepEqual(locationSignal(point, next, 'preview', false), locationSignal(point, point.time, 'preview', false));
-  assert.equal(locationSignal(point, next, 'preview', false).precision, '15 m');
+  assert.equal(locationSignal(point, next, 'preview', false).otherPrecision, '15 m');
   assert.equal(locationSignal(point, next, 'preview', false).level, 3);
   assert.equal(displayable(point, next), false);
   assert.equal(locationSignal(point, next, 'recording', false).source, '');
   assert.equal(reliable(point, next), false);
   assert.equal(locationSignal(point, point.time + 30001, 'preview', false).level, 0);
-  assert.equal(locationSignal({ ...point, accuracy: NaN }, next, 'preview', false).precision, '');
+  assert.equal(locationSignal({ ...point, accuracy: NaN }, next, 'preview', false).otherPrecision, '');
 });

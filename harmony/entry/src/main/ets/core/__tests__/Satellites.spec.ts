@@ -23,6 +23,7 @@ test('missing or partial metadata cannot masquerade as zero satellites used', ()
   const none = satelliteReport({ ...frame, satelliteAdditionalInfo: [0, 0, 0, 0] }, 1000);
   assert.equal(satelliteCount(none), '0 / 4');
   assert.equal(none.mean, undefined);
+  assert.equal(signalStrength(none), '');
 });
 
 test('constellation counts and signal readings follow each report, even with overlapping satellite IDs', () => {

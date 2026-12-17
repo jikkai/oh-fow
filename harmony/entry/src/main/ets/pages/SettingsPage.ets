@@ -1,7 +1,7 @@
 import type { Appearance } from '../core/Appearance';
 import type { RingMode } from '../core/LevelProgress';
 import type { IWifiRule } from '../core/WifiRule';
-import { ringProgress } from '../core/LevelProgress';
+import { ringScale } from '../core/LevelProgress';
 import { LevelRing } from './LevelRing';
 
 // Use the same street layout for each swatch. The system option shows both
@@ -86,6 +86,8 @@ struct AppearanceSample {
 export struct SettingsPage {
   @Require @Prop appearance: Appearance = '跟随系统';
   @Require @Prop ringMode: RingMode = '本级放大';
+  @Require @Prop rank: number = 0;
+  @Prop activeStartRank?: number = undefined;
   @Require @Prop wifi: IWifiRule = { enabled: false, networks: [] };
   @Require @Prop active: boolean = false;
   @Require @Prop satelliteOnly: boolean = false;
@@ -111,18 +113,19 @@ export struct SettingsPage {
   }
 
   @Builder
-  private ringChoice(mode: RingMode, scale: string) {
+  private ringChoice(mode: RingMode) {
     Column({ space: 2 }) {
       // Show the same 65.5% level progress and five session dots even in an empty library.
-      LevelRing({ progress: ringProgress(2620, 2500, mode), preview: true })
+      LevelRing({ progress: { mode, rank: this.rank, percent: 65.5, turns: 0.5 }, preview: true })
       Text(mode).maxLines(1).minFontSize(11).maxFontSize(14).margin({ top: 2 })
         .fontWeight(this.ringMode === mode ? FontWeight.Bold : FontWeight.Medium)
         .fontColor(this.ringMode === mode ? $r('app.color.blue') : $r('app.color.ink'))
-      Text(scale).maxLines(1).minFontSize(10).maxFontSize(12).fontColor($r('app.color.muted'))
+      Text(ringScale(mode, this.rank, this.activeStartRank))
+        .maxLines(1).minFontSize(10).maxFontSize(12).fontColor($r('app.color.muted'))
     }.layoutWeight(1).padding({ top: 8, bottom: 8, left: 4, right: 4 })
     .border({ radius: 14, width: 1.5, color: this.ringMode === mode ? $r('app.color.blue') : Color.Transparent })
     .backgroundColor(this.ringMode === mode ? $r('app.color.soft') : $r('app.color.canvas'))
-    .accessibilityGroup(true).accessibilityText(mode + '，' + scale)
+    .accessibilityGroup(true).accessibilityText(mode + '，' + ringScale(mode, this.rank, this.activeStartRank))
     .accessibilitySelected(this.ringMode === mode).onClick(() => this.chooseRing(mode))
   }
 
@@ -143,9 +146,9 @@ export struct SettingsPage {
       Text('等级进度环').fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
         .width('100%').padding({ left: 3 }).margin({ top: 12, bottom: 10 })
       Row({ space: 8 }) {
-        this.ringChoice('仅等级', '100% 一圈')
-        this.ringChoice('本级放大', '1% 一圈')
-        this.ringChoice('本次点阵', '500 m² 一颗')
+        this.ringChoice('仅等级')
+        this.ringChoice('本级放大')
+        this.ringChoice('本次点阵')
       }.width('100%')
     }.width('100%').padding({ left: 13, right: 13, top: 13, bottom: 14 })
     .backgroundColor($r('app.color.surface')).borderRadius(20)

@@ -9,6 +9,7 @@ export struct RecordButton {
   @Require @Prop @Watch('resetHold') pending: boolean = false;
   @Prop paused: boolean = false;
   @Require toggle: () => void = () => {};
+  @Require confirmToggle: () => void = () => {};
   @Require hint: (text: string) => void = () => {};
   @State holding: boolean = false;
   @State progress: number = 0;
@@ -75,7 +76,7 @@ export struct RecordButton {
       .animation({ duration: 160, curve: Curve.EaseOut })
     }.width(60).height(48).opacity(this.pending ? 0.55 : 1).accessibilityGroup(true)
     .accessibilityText(this.label())
-    .accessibilityDescription('也可轻点信号图标，再点精度栏进入定位与后台记录')
+    .accessibilityCustomActions([{ name: this.running ? '结束记录' : '开始记录', onAction: this.confirmToggle }])
     .onTouch((event: TouchEvent) => {
       if (event.type === TouchType.Down && event.touches.length === 1) this.beginHold();
       else if (event.type !== TouchType.Move) this.resetHold();

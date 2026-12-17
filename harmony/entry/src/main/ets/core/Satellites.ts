@@ -89,7 +89,7 @@ export function satelliteCount(sky: ISky): string {
 }
 
 export function signalStrength(sky: ISky): string {
-  return sky.mean === undefined ? '—' : Math.round(sky.mean) + ' dB-Hz';
+  return sky.mean === undefined ? '' : Math.round(sky.mean) + ' dB-Hz';
 }
 
 export function visibleInSky(satellite: ISatellite): boolean {

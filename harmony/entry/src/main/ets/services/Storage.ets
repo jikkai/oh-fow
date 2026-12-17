@@ -24,6 +24,7 @@ export interface ISession {
   saved: number;
   elapsed: number;
   gained: number;
+  startRank?: number;
   lastFix?: number;
   breaks?: number;
   filtered?: string;

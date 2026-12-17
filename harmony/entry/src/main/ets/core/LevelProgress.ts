@@ -13,14 +13,48 @@ export interface IRingProgress {
   turns: number;
 }
 
+interface IRingSession {
+  gained: number;
+  startRank?: number;
+  active: boolean;
+  started: number;
+}
+
 export const DOTS = 10;
-const DOT_AREA = 500;
+
+// Let goals grow more slowly than the area needed to level up. Round to
+// 50 m² per dot so the target is legible and changes only occasionally.
+function dotArea(rank: number): number {
+  return Math.min(800, 100 + 50 * Math.round(Math.sqrt(rank) / 2.5));
+}
+
+function laps(rank: number): number {
+  // Divide the entire level evenly so there is no short final lap.
+  return Math.ceil(levelSpan(rank) / (DOTS * dotArea(rank)));
+}
+
+export function ringScale(mode: RingMode, rank: number, activeStartRank?: number): string {
+  if (mode === '仅等级') return '100% 一圈';
+  if (mode === '本次点阵') return dotArea(activeStartRank ?? rank) + ' m²/颗';
+  const step = levelSpan(rank) / laps(rank);
+  const rounded = Math.round(step / 100) * 100;
+  return (rounded === step ? '' : '约') + rounded + ' m²/圈';
+}
+
+function sessionDotArea(area: number, session: IRingSession): number {
+  return dotArea(session.startRank ?? level(Math.max(0, area - session.gained)).rank);
+}
 
 // Preserve whole turns for forward animation when a fix crosses the origin.
-export function ringProgress(area: number, gained: number, mode: RingMode): IRingProgress {
+export function ringProgress(area: number, session: IRingSession, mode: RingMode): IRingProgress {
   const current = level(area);
-  const turns = mode === '本次点阵' ? gained / (DOT_AREA * DOTS) :
-    mode === '仅等级' ? current.percent / 100 : current.percent;
+  let turns = current.percent / 100;
+  if (mode === '本次点阵') {
+    turns = session.gained / (sessionDotArea(area, session) * DOTS);
+  } else if (mode === '本级放大') {
+    const span = levelSpan(current.rank);
+    turns = (span - current.remaining) * laps(current.rank) / span;
+  }
   return { mode, rank: current.rank, percent: current.percent, turns };
 }
 
@@ -30,19 +64,22 @@ export function turnFill(turns: number, mode: RingMode): number {
   return mode === '本次点阵' && turns > 0 && fraction === 0 ? 1 : fraction;
 }
 
-export function ringHint(area: number, gained: number, mode: RingMode, active: boolean, started: boolean): string {
+export function ringHint(area: number, session: IRingSession, mode: RingMode): string {
   if (mode === '仅等级') return '';
   if (mode === '本次点阵') {
-    if (!started) return '每新增 ' + DOT_AREA + ' m² 点亮一颗';
-    const dots = Math.floor(gained / DOT_AREA);
-    const remaining = Math.ceil(DOT_AREA - gained % DOT_AREA);
-    if (!active) return '上次点亮 ' + dots + ' 颗';
+    const step = sessionDotArea(area, session);
+    if (!session.started) return '每新增 ' + step + ' m² 点亮一颗';
+    const dots = Math.floor(session.gained / step);
+    if (!session.active) return '上次点亮 ' + dots + ' 颗';
+    const remaining = Math.ceil(step - session.gained % step);
     return '本次 ' + dots + ' 颗 · 距下一颗 ' + remaining + ' m²';
   }
   const current = level(area);
-  const target = Math.floor(current.percent) + 1;
-  const step = levelSpan(current.rank) / 100;
-  const left = current.remaining - (100 - target) * step;
-  if (target === 100) return '本级最后一圈 · ' + changeText(step);
-  return '距 ' + target + '% 还差 ' + changeText(Math.ceil(left));
+  const span = levelSpan(current.rank);
+  const count = laps(current.rank);
+  const advanced = (span - current.remaining) * count;
+  const next = Math.floor(advanced / span) + 1;
+  if (next === count) return '本级最后一圈';
+  const remaining = Math.ceil((next * span - advanced) / count);
+  return '距下一圈还差 ' + changeText(remaining);
 }

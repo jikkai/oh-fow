@@ -2,11 +2,11 @@ import type { AnimatorResult } from '@kit.ArkUI';
 import type { IRingProgress } from '../core/LevelProgress';
 import { accessibility } from '@kit.AccessibilityKit';
 import { formatLevelPercent } from '../core/Fog';
-import { DOTS, ringProgress, turnFill } from '../core/LevelProgress';
+import { DOTS, turnFill } from '../core/LevelProgress';
 
 @Component
 export struct LevelRing {
-  @Require @Prop @Watch('updateProgress') progress: IRingProgress = ringProgress(0, 0, '本级放大');
+  @Require @Prop @Watch('updateProgress') progress: IRingProgress = { mode: '本级放大', rank: 0, percent: 0, turns: 0 };
   detail: boolean = false;
   preview: boolean = false;
   private canvas = new CanvasRenderingContext2D(new RenderingContextSettings(true));

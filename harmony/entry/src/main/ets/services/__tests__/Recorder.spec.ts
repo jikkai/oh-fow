@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { coordinate, WORLD } from '../../core/Fog';
+import { ringProgress } from '../../core/LevelProgress';
 import { locationSignal } from '../../core/Tracking';
 
 const location = new EventEmitter();
@@ -28,6 +29,7 @@ const tasks = Object.assign(new EventEmitter(), {
 });
 
 interface IStoredSession {
+  startRank?: number;
   active: boolean;
   started: number;
   elapsed: number;
@@ -127,12 +129,20 @@ test('accuracy and the reported provider follow each preview fix independently o
   recorder.watchMap(true);
   location.emit('locationChange', { ...point, sourceType: platform.geoLocationManager.LocationSourceType.NETWORK });
   assert.equal(recorder.lastPoint.source, '网络');
-  assert.equal(locationSignal(recorder.lastPoint, now, 'preview', recorder.satelliteOnly).precision, '14 m');
-  location.emit('locationChange', { ...point, timeStamp: now + 1, sourceType: platform.geoLocationManager.LocationSourceType.GNSS });
+  const networkFix = locationSignal(recorder.lastPoint, now, 'preview', recorder.satelliteOnly);
+  assert.equal(networkFix.otherPrecision, '14 m');
+  assert.equal(networkFix.satellitePrecision, '');
+  location.emit('locationChange', { ...point, accuracy: 5, timeStamp: now + 1,
+    sourceType: platform.geoLocationManager.LocationSourceType.GNSS });
   assert.equal(recorder.lastPoint.source, '卫星');
+  const satelliteFix = locationSignal(recorder.lastPoint, now + 1, 'preview', recorder.satelliteOnly);
+  assert.equal(satelliteFix.satellitePrecision, '5 m');
+  assert.equal(satelliteFix.otherPrecision, '');
   location.emit('locationChange', { ...point, timeStamp: now + 2 });
   assert.equal(recorder.lastPoint.source, undefined);
-  assert.equal(locationSignal(recorder.lastPoint, now + 2, 'preview', recorder.satelliteOnly).precision, '14 m');
+  const unknown = locationSignal(recorder.lastPoint, now + 2, 'preview', recorder.satelliteOnly);
+  assert.equal(unknown.otherPrecision, '14 m');
+  assert.equal(unknown.satellitePrecision, '');
 });
 
 test('the map gets live accuracy across recording transitions without duplicate subscriptions or preview writes', async t => {
@@ -142,7 +152,7 @@ test('the map gets live accuracy across recording transitions without duplicate 
   t.after(() => recorder.release());
   recorder.watchMap(true);
   fix(0, now);
-  assert.equal(locationSignal(recorder.lastPoint, now, 'preview', recorder.satelliteOnly).precision, '4 m');
+  assert.equal(locationSignal(recorder.lastPoint, now, 'preview', recorder.satelliteOnly).otherPrecision, '4 m');
   assert.equal(store.area, 0);
 
   await recorder.start();
@@ -158,7 +168,7 @@ test('the map gets live accuracy across recording transitions without duplicate 
   now += 20000;
   fix(31, now);
   assert.equal(recorder.lastPoint.time, now);
-  assert.equal(locationSignal(recorder.lastPoint, now, 'preview', recorder.satelliteOnly).precision, '4 m');
+  assert.equal(locationSignal(recorder.lastPoint, now, 'preview', recorder.satelliteOnly).otherPrecision, '4 m');
   assert.equal(store.area, recorded);
   recorder.watchMap(false);
   assert.equal(location.listenerCount('locationChange'), 0);
@@ -288,6 +298,30 @@ test('changing mode during recording preserves the session, updates filtering an
   assert.equal(location.listenerCount('locationChange'), 1);
   await recorder.stop();
   assert.equal(setup(settings).recorder.mode, '高速');
+});
+
+test('dot scale survives a level up, an interruption and a restart, then updates on the next outing', async t => {
+  let now = 100000;
+  t.mock.method(Date, 'now', () => now);
+  const { recorder, store } = setup();
+  t.after(() => recorder.release());
+  store.area = 15990;
+  const dots = () => ringProgress(store.area, store.session, '本次点阵');
+  await recorder.start();
+  fix(0, now);
+  const first = dots();
+  assert.equal(first.rank, 2);
+  assert.ok(Math.abs(first.turns - store.session.gained / 1000) < 1e-10);
+  await recorder.release();
+  await recorder.start();
+  assert.deepEqual(dots(), first);
+  await recorder.stop();
+  store.area += 40000000;
+  assert.equal(dots().turns, first.turns);
+  await recorder.start();
+  assert.equal(dots().turns, 0);
+  fix(8, ++now);
+  assert.ok(dots().turns > 0 && dots().turns < first.turns);
 });
 
 test('automatic preview never leaks motion or an unconfirmed segment into recording', async t => {

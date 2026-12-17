@@ -5,6 +5,7 @@ import type { RingMode } from '../core/LevelProgress';
 import type { IStyle } from '../core/Mist';
 import type { ISky } from '../core/Satellites';
 import type { IHistorySelection } from '../core/Timeline';
+import type { IMotionReading } from '../core/Tracking';
 import type { Movement, TrackMode } from '../core/Trail';
 import type { IWifiRule } from '../core/WifiRule';
 import type { IGap } from '../services/Recorder';
@@ -22,7 +23,7 @@ import { RecordingScreen } from '../core/RecordingScreen';
 import { RouteDraft } from '../core/Route';
 import { satelliteCount, signalStrength } from '../core/Satellites';
 import { shotDate } from '../core/Timeline';
-import { displayable, locationSignal } from '../core/Tracking';
+import { displayable, dockAccuracy, locationSignal, motionReadings } from '../core/Tracking';
 import { areaText, changeText, coverageText, duration, formatLevelPercent, level } from '../core/Fog';
 import { Backup } from '../services/Backup';
 import { MapScene } from '../services/MapScene';
@@ -77,7 +78,9 @@ struct Index {
   @State failure: string = '';
   @State status: string = '';
   @State cameraWarning: boolean = false;
-  @State signal: string = '';
+  @State dockPrecision: string = '';
+  @State satellitePrecision: string = '';
+  @State otherPrecision: string = '';
   @State signalQuality: string = '未定位';
   @State signalSource: string = '';
   @State signalLevel: number = 0;
@@ -351,16 +354,18 @@ struct Index {
       !this.running || recorder.wifiPaused ? 'preview' : 'recording', this.satelliteOnly, sky);
     this.signalLevel = signal.level;
     this.signalQuality = unavailable || signal.quality;
-    this.signal = signal.precision;
+    this.dockPrecision = dockAccuracy(signal, this.satelliteOnly);
+    this.satellitePrecision = signal.satellitePrecision;
+    this.otherPrecision = signal.otherPrecision;
     this.signalSource = signal.source;
     this.trackMode = recorder.mode;
-    this.movement = weak || !this.signal || (recorder.lastPoint?.accuracy ?? 0) > 35 ? '识别中' : recorder.movement;
+    this.movement = weak || !this.dockPrecision || (recorder.lastPoint?.accuracy ?? 0) > 35 ? '识别中' : recorder.movement;
     if (this.inLocation || this.showSignal) {
       this.sky = sky;
       this.skyStatus = unavailable || this.skyMonitor.status;
     }
     if (this.inLocation) {
-      this.metrics = signal.precision ? recorder.lastPoint : undefined;
+      this.metrics = signal.source ? recorder.lastPoint : undefined;
       this.systemPaused = recorder.suspended && !recorder.wifiPaused;
       this.lastFix = this.running ? recorder.lastFix : this.session.lastFix ?? 0;
       this.breaks = this.running ? recorder.breaks : this.session.breaks ?? 0;
@@ -1015,10 +1020,9 @@ struct Index {
   private signalDescription(): string {
     const background = this.wifiPaused ? 'Wi-Fi 已暂停记录' : this.running ? (this.backgroundActive ? '后台记录已开启' : '后台记录未开启') :
       this.allowed ? '后台定位已授权' : '后台定位未授权';
-    const state = this.trackMode === '自动' && this.signal ? '，' + this.movement : '';
+    const state = this.trackMode === '自动' && this.dockPrecision ? '，' + this.movement : '';
     return (this.satelliteOnly ? '仅卫星定位，' : '综合定位，') +
-      (this.signalSource ? '定位来源 ' + this.signalSource + '，' : '') + this.signalQuality +
-      (this.signal ? '，误差 ' + this.signal : '') + '，' + background +
+      (this.dockPrecision ? this.dockPrecision + '，' : '') + this.signalQuality + '，' + background +
       '，' + this.trackMode + '记录模式' + state;
   }
 
@@ -1047,10 +1051,10 @@ struct Index {
     Column() {
       Column() {
         Row({ space: 8 }) {
-          Text(this.signal ? '±' + this.signal : this.locationOn && !this.precise ? '未授权' : this.signalQuality)
-            .layoutWeight(1).maxLines(1).minFontSize(10).maxFontSize(this.signal ? 16 : 13)
+          Text(this.dockPrecision || (this.locationOn && !this.precise ? '未授权' : this.signalQuality))
+            .layoutWeight(1).maxLines(1).minFontSize(10).maxFontSize(this.dockPrecision ? 15 : 13)
             .fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
-          if (this.trackMode === '自动' && this.signal) {
+          if (this.trackMode === '自动' && this.dockPrecision) {
             Text(this.movement).fontSize(13).fontWeight(FontWeight.Medium)
               .fontColor(this.movement === '高速' ? $r('app.color.blue') : $r('app.color.muted'))
           }
@@ -1067,7 +1071,9 @@ struct Index {
           if (this.sky) {
             Text(satelliteCount(this.sky)).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
             Blank()
-            Text(signalStrength(this.sky)).fontSize(13).fontColor($r('app.color.muted'))
+            if (this.sky.mean !== undefined) {
+              Text(signalStrength(this.sky)).fontSize(13).fontColor($r('app.color.muted'))
+            }
           } else {
             Blank()
             Text(this.skyStatus).fontSize(12).fontColor($r('app.color.muted'))
@@ -1075,7 +1081,8 @@ struct Index {
         }.width('100%').height(30).padding({ left: 7, right: 7 })
       }.width('100%').padding({ top: 2, bottom: 6 })
       .accessibilityGroup(true).accessibilityText(this.signalDescription() + (this.sky ?
-        '，卫星 ' + satelliteCount(this.sky) + '，平均载噪比 ' + signalStrength(this.sky) : '，' + this.skyStatus))
+        '，卫星 ' + satelliteCount(this.sky) + (this.sky.mean !== undefined ? '，平均载噪比 ' + signalStrength(this.sky) : '') :
+        '，' + this.skyStatus))
       .accessibilityDescription('查看定位与后台记录详情')
       .onClick(() => {
         // Keep the same subscription through the popup-to-page transition.
@@ -1100,7 +1107,7 @@ struct Index {
       .accessibilityText(this.compact ? '展开工具栏' : '收起工具栏').onClick(() => this.fold(!this.compact))
       Row() {
         Row({ space: 7 }) {
-          LevelRing({ progress: ringProgress(this.area, this.session.gained, this.ringMode) })
+          LevelRing({ progress: ringProgress(this.area, this.session, this.ringMode) })
           Column({ space: 2 }) {
             Row({ space: 4 }) {
               Text(this.database).fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('app.color.muted'))
@@ -1123,7 +1130,8 @@ struct Index {
           onStateChange: (event: PopupStateChangeParam) => { if (!event.isVisible) this.showSummary = false; }
         })
         RecordButton({ running: this.running, paused: this.wifiPaused, pending: this.pending,
-          toggle: () => this.toggleRecord(false), hint: (text: string) => this.toast(text) })
+          toggle: () => this.toggleRecord(false), confirmToggle: () => this.toggleRecord(true),
+          hint: (text: string) => this.toast(text) })
         Row() {
           Row({ space: 6 }) {
             if (this.running) {
@@ -1220,7 +1228,8 @@ struct Index {
         SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(12).fontColor([$r('app.color.muted')])
       }
     }.width('100%').constraintSize({ minHeight: 48 }).padding({ left: 16, right: 14, top: 10, bottom: 10 })
-    .backgroundColor($r('app.color.surface')).accessibilityGroup(true).onClick(() => { if (action) action(); })
+    .backgroundColor($r('app.color.surface')).borderRadius(16).clip(true)
+    .accessibilityGroup(true).onClick(action)
   }
 
   @Builder
@@ -1229,7 +1238,7 @@ struct Index {
   }
 
   private ringDescription(): string {
-    return ringHint(this.area, this.session.gained, this.ringMode, this.session.active, !!this.session.started);
+    return ringHint(this.area, this.session, this.ringMode);
   }
 
   private selectRing(mode: RingMode): void {
@@ -1261,7 +1270,7 @@ struct Index {
       }.width('100%').height(44).accessibilityGroup(true).onClick(() => this.calendar())
       Divider().color($r('app.color.separator'))
       Row({ space: 18 }) {
-        LevelRing({ progress: ringProgress(this.area, this.session.gained, this.ringMode), detail: true })
+        LevelRing({ progress: ringProgress(this.area, this.session, this.ringMode), detail: true })
         Column({ space: 4 }) {
           Text('Lv. ' + level(this.area).rank).fontSize(26).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
           Text('再探索 ' + changeText(Math.ceil(level(this.area).remaining)) + ' 升至 ' + (level(this.area).rank + 1) + ' 级')
@@ -1330,7 +1339,6 @@ struct Index {
   }
 
   private fixTime(stamp: number = this.lastFix): string {
-    if (!stamp) return '—';
     const time = new Date(stamp);
     return [time.getHours(), time.getMinutes(), time.getSeconds()].map((n: number) =>
       String(n).padStart(2, '0')).join(':');
@@ -1346,45 +1354,59 @@ struct Index {
     Column({ space: 10 }) {
       Row({ space: 8 }) {
         Column({ space: 4 }) {
-          Text(this.metrics?.source ? '定位精度 · ' + this.metrics.source : '定位精度')
+          Text(this.satellitePrecision ? this.signalSource + '定位精度' : '卫星定位')
             .fontColor($r('app.color.muted')).maxLines(1).minFontSize(10).maxFontSize(12)
-          Text(this.signal ? '±' + this.signal : this.signalQuality)
-            .fontColor(this.signal ? $r('app.color.blue') : $r('app.color.muted')).fontWeight(FontWeight.Bold)
-            .height(28).maxLines(1).minFontSize(11).maxFontSize(this.signal ? 24 : 14)
+          Text(this.satellitePrecision ? '±' + this.satellitePrecision : this.sky ? '等待定位' : this.skyStatus || '等待卫星数据')
+            .fontColor(this.satellitePrecision ? $r('app.color.blue') : $r('app.color.muted')).fontWeight(FontWeight.Bold)
+            .height(28).maxLines(1).minFontSize(11).maxFontSize(this.satellitePrecision ? 24 : 15)
         }.layoutWeight(1).alignItems(HorizontalAlign.Start).accessibilityGroup(true)
-        this.reading(() => this.sky?.used === undefined ? '卫星总数' : '定位卫星 / 总数',
-          () => this.sky ? satelliteCount(this.sky) : '—', true)
-        this.reading(() => '平均载噪比', () => this.sky ? signalStrength(this.sky) : '—', true)
-      }.width('100%').alignItems(VerticalAlign.Top)
-      Stack() {
-        if (this.sky && this.sky.satellites.length) {
-          SatelliteChart({ sky: this.sky })
-        } else {
-          Text(this.sky ? (this.sky.total ? '缺少卫星明细' : '未搜到卫星') : this.skyStatus || '等待卫星数据')
-            .fontColor($r('app.color.muted')).fontSize(14)
+        if (this.sky) {
+          this.reading(() => this.sky?.used === undefined ? '卫星总数' : '参与定位 / 可见卫星',
+            () => this.sky ? satelliteCount(this.sky) : '', true)
+          if (this.sky.mean !== undefined) {
+            this.reading(() => '平均载噪比', () => this.sky ? signalStrength(this.sky) : '', true)
+          }
         }
-      }.width('100%').height(184)
+      }.width('100%').alignItems(VerticalAlign.Top)
+      if (this.sky && this.sky.satellites.length) {
+        SatelliteChart({ sky: this.sky })
+      } else if (this.sky || (this.satellitePrecision && this.skyStatus)) {
+        Text(this.sky ? (this.sky.total ? '缺少卫星明细' : '未搜到卫星') : this.skyStatus)
+          .width('100%').fontColor($r('app.color.muted')).fontSize(13)
+      }
     }.padding({ left: 8, right: 8, top: 6, bottom: 2 }).width('100%')
 
-    Column({ space: 10 }) {
-      Row({ space: 8 }) {
-        this.reading(() => '速度', () => this.metrics?.speed !== undefined && Number.isFinite(this.metrics.speed) &&
-          this.metrics.speed >= 0 ? (this.metrics.speed * 3.6).toFixed(1) + ' km/h' : '—')
-        this.reading(() => '海拔', () => this.metrics?.altitude !== undefined && Number.isFinite(this.metrics.altitude) ?
-          Math.round(this.metrics.altitude) + ' m' : '—')
-        this.reading(() => '航向', () => this.metrics?.course !== undefined && Number.isFinite(this.metrics.course) ?
-          Math.round(this.metrics.course) % 360 + '°' : '—')
-      }.width('100%')
-      Row({ space: 8 }) {
-        Text('经度 / 纬度').fontSize(13).fontColor($r('app.color.muted'))
-        Text(this.metrics ? this.metrics.longitude.toFixed(6) + ' / ' + this.metrics.latitude.toFixed(6) : '—')
-          .fontColor($r('app.color.ink')).layoutWeight(1).textAlign(TextAlign.End)
-          .maxLines(1).minFontSize(11).maxFontSize(14)
-      }.width('100%').accessibilityGroup(true)
-    }.padding({ left: 16, right: 16, top: 12, bottom: 12 })
-    .width('100%').borderRadius(16).backgroundColor($r('app.color.surface'))
+    if (this.metrics) {
+      Column({ space: 10 }) {
+        if (this.otherPrecision) {
+          Row({ space: 8 }) {
+            Text(this.signalSource === '未知' ? '定位精度 · 来源未知' : this.signalSource + '定位精度')
+              .fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
+            if (this.satelliteOnly) {
+              Text('仅预览').fontSize(12).fontColor($r('app.color.muted'))
+            }
+            Blank()
+            Text('±' + this.otherPrecision).fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.blue'))
+          }.width('100%').accessibilityGroup(true)
+        }
+        if (motionReadings(this.metrics).length) {
+          Row({ space: 8 }) {
+            ForEach(motionReadings(this.metrics), (item: IMotionReading) => {
+              this.reading(() => item.label, () => item.value)
+            }, (item: IMotionReading) => item.label + item.value)
+          }.width('100%')
+        }
+        Row({ space: 8 }) {
+          Text('经度 / 纬度').fontSize(13).fontColor($r('app.color.muted'))
+          Text(this.metrics.longitude.toFixed(6) + ' / ' + this.metrics.latitude.toFixed(6))
+            .fontColor($r('app.color.ink')).layoutWeight(1).textAlign(TextAlign.End)
+            .maxLines(1).minFontSize(11).maxFontSize(14)
+        }.width('100%').accessibilityGroup(true)
+      }.padding({ left: 16, right: 16, top: 12, bottom: 12 })
+      .width('100%').borderRadius(16).backgroundColor($r('app.color.surface'))
+    }
 
-    if (this.running || this.session.active || this.lastFix || this.filtered || this.session.started) {
+    if (this.running || this.session.active || this.lastFix || this.filtered || this.samples > 0 || this.elapsed >= 1000) {
       Column({ space: 9 }) {
         Row({ space: 8 }) {
           Text(this.running || this.session.active ? '本次记录' : '上次记录')
@@ -1396,18 +1418,26 @@ struct Index {
           }
           Text(duration(this.elapsed)).fontWeight(FontWeight.Medium).fontSize(14).fontColor($r('app.color.muted'))
         }.width('100%')
-        Row({ space: 8 }) {
-          this.reading(() => '最近有效点', () => this.fixTime())
-          if (this.running && !this.wifiPaused && !this.systemPaused) {
-            this.reading(() => this.lastFix ? '距上次打点' : '等待定位', () => this.fixInterval || '—')
-          }
-          this.reading(() => '断轨次数', () => String(this.breaks))
-        }.width('100%')
-        if (this.running || this.session.samples !== undefined) {
+        if (this.lastFix) {
           Row({ space: 8 }) {
-            this.reading(() => '有效率', () => this.samples ? (100 * this.accepted / this.samples).toFixed(1) + '%' : '—')
+            this.reading(() => '最近有效点', () => this.fixTime())
+            if (this.fixInterval) {
+              this.reading(() => '距上次打点', () => this.fixInterval)
+            }
+            this.reading(() => '断轨次数', () => String(this.breaks))
+          }.width('100%')
+        } else if (this.fixInterval) {
+          Text('等待有效定位 · ' + this.fixInterval).width('100%').fontSize(14).fontColor($r('app.color.muted'))
+        } else if (!this.session.active && this.session.samples === 0) {
+          Text('未收到定位点').width('100%').fontSize(14).fontColor($r('app.color.muted'))
+        }
+        if (this.samples > 0) {
+          Row({ space: 8 }) {
+            this.reading(() => '有效率', () => (100 * this.accepted / this.samples).toFixed(1) + '%')
             this.reading(() => '过滤 / 总点数', () => (this.samples - this.accepted) + ' / ' + this.samples)
-            this.reading(() => '断轨总时长', () => duration(this.gapTime))
+            if (this.breaks) {
+              this.reading(() => '断轨总时长', () => duration(this.gapTime))
+            }
           }.width('100%')
         }
         if (this.filtered) {
@@ -1439,17 +1469,21 @@ struct Index {
       this.permission('后台定位', () => this.allowed, '已授权', '未授权')
     }.width('100%').padding({ top: 10, bottom: 10, left: 8, right: 8 }).borderRadius(16)
     .backgroundColor($r('app.color.surface'))
-    Row({ space: 10 }) {
-      if (!this.precise || !this.allowed) {
-        Button('管理定位权限').layoutWeight(1).height(46).fontSize(15)
-          .backgroundColor($r('app.color.soft')).fontColor($r('app.color.blue')).enabled(!this.pending)
-          .onClick(() => this.perform('settings'))
-      }
-      Button(this.running ? '结束记录' : (this.session.active ? '处理中断的记录' : '开始记录'))
-        .layoutWeight(1).height(46).fontSize(16).fontWeight(FontWeight.Medium)
-        .backgroundColor(this.running ? '#C6322C' : '#0061D9').fontColor(Color.White)
-        .enabled(!this.pending).onClick(() => this.toggleRecord(true))
-    }.width('100%')
+    if (!this.precise || !this.allowed || this.running || this.session.active) {
+      Row({ space: 10 }) {
+        if (!this.precise || !this.allowed) {
+          Button('管理定位权限').layoutWeight(1).height(46).fontSize(15)
+            .backgroundColor($r('app.color.soft')).fontColor($r('app.color.blue')).enabled(!this.pending)
+            .onClick(() => this.perform('settings'))
+        }
+        if (this.running || this.session.active) {
+          Button(this.running ? '结束记录' : '处理中断的记录')
+            .layoutWeight(1).height(46).fontSize(16).fontWeight(FontWeight.Medium)
+            .backgroundColor(this.running ? '#C6322C' : '#0061D9').fontColor(Color.White)
+            .enabled(!this.pending).onClick(() => this.toggleRecord(true))
+        }
+      }.width('100%')
+    }
   }
 
   @Builder
@@ -1512,6 +1546,7 @@ struct Index {
           } else if (name === '设置') {
             SettingsPage({
               appearance: this.appearance, ringMode: this.ringMode,
+              rank: level(this.area).rank, activeStartRank: this.session.active ? this.session.startRank : undefined,
               wifi: this.wifi, satelliteOnly: this.satelliteOnly, keepScreenOn: this.keepScreenOn, active: this.running,
               navigate: (page: string) => this.open(page),
               chooseAppearance: (mode: Appearance) => this.selectAppearance(mode),
