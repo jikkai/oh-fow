@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { areaText, changeText, coordinate, coverageText, expand, explored, flatten, formatLevelPercent, keyAt, level, mergeChanges, preview, WORLD } from '../Fog';
+import { areaText, changeText, coordinate, coverageText, expand, explored, flatten, formatLevelPercent, GLOBAL_AREA, keyAt, level, mergeChanges, preview, WORLD } from '../Fog';
 import { Trail } from '../Trail';
 
 test('merge preserves local-only pixels, preview reports replacement loss and duplicate import is idempotent', () => {
@@ -65,4 +65,18 @@ test('total area keeps square metre precision below one km² and after a single 
   assert.equal(changeText(first.area, 'zh-CN'), '91 m²');
   assert.notEqual(coverageText(area), coverageText(area + first.area));
   assert.equal(coverageText(0), '0%');
+});
+
+test('rounded coverage distinguishes an empty map from one polar cell and precision remains available', () => {
+  assert.equal(coverageText(0, false), '0%');
+  const bits = new Uint8Array(512);
+  bits[0] = 128;
+  const polar = explored(new Map([[0, bits]]));
+  assert.equal(coverageText(polar, false), '<0.0001%');
+  assert.ok(Number.parseFloat(coverageText(polar)) > 0);
+  const threshold = GLOBAL_AREA / 1e6;
+  assert.equal(coverageText(threshold - 1, false), '<0.0001%');
+  assert.equal(coverageText(threshold + 1, false), '0.0001%');
+  assert.equal(coverageText(1e10, false), '0.002%');
+  assert.ok(Math.abs(Number.parseFloat(coverageText(10000)) - 1e6 / GLOBAL_AREA) < 1e-14);
 });

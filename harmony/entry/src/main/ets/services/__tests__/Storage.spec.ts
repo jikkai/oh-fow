@@ -288,6 +288,34 @@ test('saving only the drawn cells protects the original library and restores an 
   assert.equal(primary.files().length, 0);
 });
 
+test('statistics follow committed visits, erasure, snapshot replacement and database changes', async t => {
+  const store = database();
+  t.after(() => store.db.close());
+  const main = await Storage.open({ store });
+  assert.deepEqual(main.statistics, { count: 0 });
+  main.persist(emptySession(), tile(1), explored(tile(1)));
+  const original = main.statistics;
+  assert.equal(original.count, 1);
+  main.snapshot();
+  const snapshot = main.files()[0];
+  main.persist(emptySession(), tile(7), explored(tile(7)));
+  assert.equal(main.statistics.count, 3);
+  assert.deepEqual(main.statistics.bounds.west, coordinate(5, WORLD / 2));
+  const eraser = new Eraser(main.blocks, main.revision);
+  assert.ok(eraser.eraseCell({ x: 5, y: WORLD / 2 }));
+  main.saveEdit(eraser);
+  assert.equal(main.statistics.count, 2);
+  assert.deepEqual(main.statistics.bounds.west, coordinate(6, WORLD / 2));
+  main.restore(await main.select({}, snapshot), true);
+  assert.deepEqual(main.statistics, original);
+  const other = main.createDatabase('Other');
+  assert.deepEqual(other.statistics, { count: 0 });
+  other.persist(emptySession(), tile(128), explored(tile(128)));
+  assert.notDeepEqual(other.statistics.bounds, original.bounds);
+  assert.deepEqual(other.useDatabase(PRIMARY).statistics, original);
+  assert.deepEqual((await Storage.open({ store })).statistics, original);
+});
+
 test('no-op, wrong-library and active recording edits cannot write blocks or checkpoints', async t => {
   const store = database();
   t.after(() => store.db.close());
@@ -309,8 +337,10 @@ test('no-op, wrong-library and active recording edits cannot write blocks or che
   other.saveEdit(overlap);
   assert.equal(other.files().length, 1);
   const eraser = new Eraser(other.blocks, other.revision);
+  assert.equal(other.statistics.count, 1);
   assert.ok(eraser.eraseCell({ x: 1, y: WORLD / 2 }));
   other.saveEdit(eraser);
+  assert.deepEqual(other.statistics, { count: 0 });
   assert.equal(other.area, 0);
   assert.deepEqual((await other.select({}, other.files()[0])).incoming, edit.blocks);
 });
@@ -345,8 +375,11 @@ test('recording highlights keep only new bits through restart and rollback, clea
   const resumed = await Storage.open({ store });
   assert.deepEqual(resumed.highlights, tile(6));
   assert.deepEqual(resumed.blocks, tile(7));
+  const stats = resumed.statistics;
+  assert.equal(stats.count, 3);
   store.db.exec("CREATE TRIGGER failWrite BEFORE INSERT ON fog BEGIN SELECT RAISE(ABORT,'disk full'); END");
   assert.throws(() => resumed.persist(session, tile(15), explored(tile(15))), /disk full/);
+  assert.deepEqual(resumed.statistics, stats);
   assert.deepEqual(resumed.highlights, tile(6));
   assert.deepEqual((await Storage.open({ store })).highlights, tile(6));
   resumed.persist({ ...session, active: false }, new Map(), resumed.area);

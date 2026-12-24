@@ -35,6 +35,10 @@ export const GLOBAL_AREA = 4 * Math.PI * RADIUS * RADIUS * Math.sin(LIMIT * RAD)
 const COUNTS = new Uint8Array(256);
 for (let i = 1; i < 256; i++) COUNTS[i] = COUNTS[i >> 1] + (i & 1);
 
+export function bitCount(byte: number): number {
+  return COUNTS[byte];
+}
+
 export function keyAt(x: number, y: number): number {
   return ((y >> 13) * 512 + (x >> 13)) * 16384 + ((y >> 6) & 127) * 128 + ((x >> 6) & 127);
 }
@@ -66,7 +70,7 @@ export function blockArea(key: number, bytes: Uint8Array): number {
   const y = origin(key).y;
   for (let row = 0; row < 64; row++) {
     let count = 0;
-    for (let i = 0; i < 8; i++) count += COUNTS[bytes[row * 8 + i]];
+    for (let i = 0; i < 8; i++) count += bitCount(bytes[row * 8 + i]);
     if (count) area += count * cellArea(y + row);
   }
   return area;
@@ -190,8 +194,13 @@ export function changeText(area: number, locale: Locale): string {
   return area < 1000000 ? Math.round(area).toLocaleString(locale) + ' m²' : areaText(area);
 }
 
-export function coverageText(area: number): string {
-  return area === 0 ? '0%' : (area * 100 / GLOBAL_AREA).toFixed(11) + '%';
+export function coverageText(area: number, precise: boolean = true): string {
+  if (!area) return '0%';
+  const percent = area * 100 / GLOBAL_AREA;
+  if (!precise) return percent < 0.0001 ? '<0.0001%' : Number(percent.toFixed(4)) + '%';
+  // Even one cell near the Mercator limit must have non-zero coverage.
+  const zeros = Math.max(0, Math.ceil(-Math.log10(percent)) - 1);
+  return percent.toFixed(Math.max(11, Math.min(14, zeros + 6))) + '%';
 }
 
 export function duration(ms: number): string {

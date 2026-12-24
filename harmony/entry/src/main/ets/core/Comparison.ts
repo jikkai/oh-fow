@@ -69,23 +69,27 @@ export function comparison(base: Bitmap, delta: IMapDelta, reverse: boolean): IC
     { start: base, end: incoming, union, gain, loss, added: delta.added, removed: delta.removed };
 }
 
-// Frame the changed blocks in projected coordinates. Exclude the largest
-// empty longitudinal gap, so changes near the date line stay together.
 export function changeView(data: IComparison, filter: ChangeFilter): IView | undefined {
+  const layers: Bitmap[] = [];
+  if (filter !== '减少' && data.gain.size) layers.push(data.gain);
+  if (filter !== '新增' && data.loss.size) layers.push(data.loss);
+  return blockView(layers.length ? layers : [data.union]);
+}
+
+// Exclude the largest empty longitudinal gap to keep both sides of the
+// date line together when framing a library or a snapshot comparison.
+export function blockView(layers: Bitmap[]): IView | undefined {
   const columns = new Set<number>();
   let low = WORLD;
   let high = 0;
-  const visit = (blocks: Bitmap): void => {
+  for (const blocks of layers) {
     for (const key of blocks.keys()) {
       const cell = origin(key);
       low = Math.min(low, cell.y);
       high = Math.max(high, cell.y + 64);
       columns.add(cell.x);
     }
-  };
-  if (filter !== '减少') visit(data.gain);
-  if (filter !== '新增') visit(data.loss);
-  if (!columns.size) visit(data.union);
+  }
   if (!columns.size) return undefined;
   const xs = Array.from(columns).sort((a, b) => a - b);
   let west = xs[0];

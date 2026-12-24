@@ -39,29 +39,45 @@ function fit(longitudes: Set<number>, low: number, high: number): IFrame {
   }
   const middle = (low + high) / 2;
   const ratio = COLUMNS / ROWS / Math.cos(middle * Math.PI / 180);
-  const width = Math.max(2, (360 - gap) * 1.18, (high - low) * ratio * 1.22);
+  const width = Math.max(0.002, (360 - gap) * 1.18, (high - low) * ratio * 1.22);
   if (width >= 360) return globe;
   const height = width / ratio;
   const north = Math.min(90, Math.max(-90 + height, middle + height / 2));
   return { west: west + (360 - gap - width) / 2, north, width, height };
 }
 
-// A block is at most 611 m wide. Use its centre for this overview without
-// unpacking the 4096 individual exploration bits or exposing any GPS fixes.
-export function atlas(blocks: Map<number, Uint8Array>, mask: Uint8Array): IAtlas {
+// Preserve nearby streets in small libraries without expanding a large
+// archive into millions of coordinates on the UI thread.
+export function detailedAtlas(blockCount: number, cells: number): boolean {
+  return blockCount <= 512 && cells <= 65536;
+}
+
+export function atlas(blocks: Map<number, Uint8Array>, cells: number, mask: Uint8Array): IAtlas {
   const longitudes = new Set<number>();
-  const coordinates = new Float64Array(blocks.size * 2);
+  const detailed = detailedAtlas(blocks.size, cells);
+  const coordinates = new Float64Array((detailed ? cells : blocks.size) * 2);
   let low = 90;
   let high = -90;
   let n = 0;
-  for (const key of blocks.keys()) {
-    const start = origin(key);
-    const p = coordinate(start.x + 32, start.y + 32);
+  const visit = (x: number, y: number): void => {
+    const p = coordinate(x, y);
     longitudes.add(p.longitude);
     low = Math.min(low, p.latitude);
     high = Math.max(high, p.latitude);
     coordinates[n++] = p.longitude;
     coordinates[n++] = p.latitude;
+  };
+  for (const [key, bits] of blocks) {
+    const start = origin(key);
+    if (!detailed) {
+      visit(start.x + 32, start.y + 32);
+      continue;
+    }
+    for (let i = 0; i < bits.length; i++) {
+      for (let byte = bits[i]; byte; byte &= byte - 1) {
+        visit(start.x + (i & 7) * 8 + Math.clz32(byte & -byte) - 24, start.y + (i >> 3));
+      }
+    }
   }
   const local = fit(longitudes, low, high);
   return {
@@ -73,7 +89,8 @@ export function atlas(blocks: Map<number, Uint8Array>, mask: Uint8Array): IAtlas
 function dotMap(coordinates: Float64Array, mask: Uint8Array, frame: IFrame): IDotMap {
   const land = new Uint8Array(COLUMNS * ROWS);
   const visits = new Uint32Array(COLUMNS * ROWS);
-  for (let row = 0; mask.length && row < ROWS; row++) {
+  // The offline mask cannot resolve street-level coastlines.
+  for (let row = 0; mask.length && frame.width >= 2 && row < ROWS; row++) {
     const lat = frame.north - (row + 0.5) * frame.height / ROWS;
     const y = Math.floor((90 - lat) * LAND_WIDTH / 360);
     for (let col = 0; col < COLUMNS; col++) {

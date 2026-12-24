@@ -1,6 +1,7 @@
 import type { IDatabase } from '../core/Databases';
 import type { Bitmap, IComparison, IMapDelta } from '../core/Comparison';
 import type { Eraser } from '../core/Eraser';
+import type { IExploration } from '../core/Exploration';
 import type { SnapshotFormat } from '../core/Archive';
 import type { common } from '@kit.AbilityKit';
 import type { IPreview } from '../core/Fog';
@@ -14,6 +15,7 @@ import { archiveTiles, decode, sameBlocks, encode, encodeVrss, FILE_LIMIT, snaps
 import { databaseName, DatabaseScope, PRIMARY } from '../core/Databases';
 import { comparison } from '../core/Comparison';
 import { Drawing } from '../core/Drawing';
+import { Exploration } from '../core/Exploration';
 import { History } from '../core/History';
 import { GPX_LIMIT, parseGpx } from '../core/Gpx';
 import { expand, explored, flatten, mergeChanges, preview } from '../core/Fog';
@@ -160,6 +162,7 @@ export class Storage {
   private db: relationalStore.RdbStore;
   private scope: DatabaseScope;
   private history: History;
+  private exploration?: Exploration;
   blocks: Map<number, Uint8Array> = new Map();
   highlights = new Map<number, Uint8Array>();
   session: ISession = emptySession();
@@ -251,6 +254,11 @@ export class Storage {
 
   get id(): string {
     return this.scope.id;
+  }
+
+  get statistics(): IExploration {
+    if (!this.exploration) this.exploration = new Exploration(this.blocks);
+    return this.exploration.summary();
   }
 
   databases(): IDatabase[] {
@@ -509,8 +517,11 @@ export class Storage {
     this.session = session;
     if (ended && this.highlights.size) this.highlights = new Map<number, Uint8Array>();
     else recent.forEach((bits: Uint8Array, id: number) => this.highlights.set(id, bits));
-    if (replace) this.blocks = changed;
-    else changed.forEach((bits: Uint8Array, id: number) => {
+    if (replace) {
+      this.blocks = changed;
+      this.exploration = undefined;
+    } else changed.forEach((bits: Uint8Array, id: number) => {
+      if (this.exploration && !this.exploration.include(id, bits, this.blocks.get(id))) this.exploration = undefined;
       if (bits.length) this.blocks.set(id, bits);
       else this.blocks.delete(id);
     });

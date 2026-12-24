@@ -13,7 +13,7 @@ import { sensor } from '@kit.SensorServiceKit';
 import { map, mapCommon } from '@kit.MapKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { bearing } from '../core/Bearing';
-import { changeView } from '../core/Comparison';
+import { blockView, changeView } from '../core/Comparison';
 import { coordinate, distance, origin, project, WORLD } from '../core/Fog';
 import { followZoom } from '../core/Tracking';
 import { MistLayer } from './MistLayer';
@@ -358,6 +358,7 @@ export class MapScene {
   }
 
   setDatabase(store: Storage): void {
+    this.framing++;
     this.clearPoint();
     this.edit = undefined;
     this.store = store;
@@ -424,6 +425,7 @@ export class MapScene {
 
   track(active: boolean): void {
     if (this.follow === active) return;
+    if (active) this.framing++;
     this.follow = active;
     this.onFollow(active);
   }
@@ -697,6 +699,32 @@ export class MapScene {
     }
     if (this.edit !== edit || this.moving || !Number.isFinite(width) || width <= 0) throw new Error('请重新擦除。');
     return edit.stroke(points, Math.max(0.71, width));
+  }
+
+  async focusExploration(padding: mapCommon.Padding, point?: IPoint): Promise<void> {
+    const controller = this.controller;
+    const bounds = this.store.statistics.bounds;
+    if (!controller || !bounds) throw new Error('无法显示探索位置。');
+    const request = ++this.framing;
+    this.track(false);
+    let update: map.CameraUpdate;
+    if (point || (bounds.north.latitude === bounds.south.latitude && bounds.east.longitude === bounds.west.longitude)) {
+      const zoom = point ? Math.max(17, controller.getCameraPosition().zoom) : 17;
+      update = map.newLatLng(await this.corrected(point ?? bounds.north, true), zoom);
+    } else if (bounds.east.longitude - bounds.west.longitude > 180) {
+      const view = blockView([this.store.blocks])!;
+      update = map.newLatLng(await this.corrected(view.target, true), view.zoom);
+    } else {
+      const points = await Promise.all([bounds.north, bounds.south, bounds.west, bounds.east]
+        .map((p: IPoint) => this.corrected(p, true)));
+      const latitudes = points.map((p: mapCommon.LatLng) => p.latitude);
+      const longitudes = points.map((p: mapCommon.LatLng) => p.longitude);
+      update = map.newLatLngBounds({
+        northeast: { latitude: Math.max(...latitudes), longitude: Math.max(...longitudes) },
+        southwest: { latitude: Math.min(...latitudes), longitude: Math.min(...longitudes) }
+      }, padding);
+    }
+    if (this.framing === request && this.controller === controller) controller.moveCamera(update);
   }
 
   async focusGap(point: IPoint): Promise<void> {

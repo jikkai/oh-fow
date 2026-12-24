@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
 import { comparison } from '../../core/Comparison';
-import { flatten, keyAt, WORLD } from '../../core/Fog';
+import { explored, flatten, keyAt, reveal, WORLD } from '../../core/Fog';
 import { Localizer } from '../../core/Localizer';
 import { database, Storage } from './sqlite';
 
@@ -75,9 +75,59 @@ async function home(t: TestContext, initial = '') {
   const block = () => store.db.exec(`CREATE TRIGGER refuse_camera BEFORE INSERT ON meta WHEN NEW.name='camera'
     BEGIN SELECT RAISE(ABORT,'unavailable'); END;`);
   const unblock = () => store.db.exec('DROP TRIGGER refuse_camera');
-  return { scene, position, controller, warnings, status, save, block, unblock,
+  return { scene, storage, position, controller, warnings, status, save, block, unblock,
     idle: () => events.get('cameraIdle')!(), read: () => JSON.parse(storage.value('camera') || 'null') };
 }
+
+test('exploration uses corrected extreme points and viewport padding, and ignores late navigation after a switch', async t => {
+  const { scene, storage, controller, position } = await home(t);
+  const move = t.mock.fn();
+  Object.assign(controller, { moveCamera: move });
+  const offset = 0.003;
+  const rectify = async (_ctx: unknown, batch: { location: typeof position.target }[]) => batch.map(({ location }) => ({
+    location: { latitude: location.latitude, longitude: location.longitude + offset }
+  }));
+  Object.assign(mapCommon, { CoordinateType: { WGS84: 1 } });
+  Object.assign(platform.map, {
+    newLatLng: (target: typeof position.target, zoom: number) => ({ target, zoom }),
+    newLatLngBounds: (bounds: unknown, padding: unknown) => ({ bounds, padding }),
+    rectifyCoordinate: rectify
+  });
+  t.after(() => {
+    Reflect.deleteProperty(platform.map, 'rectifyCoordinate');
+    Reflect.deleteProperty(platform.map, 'newLatLng');
+    Reflect.deleteProperty(platform.map, 'newLatLngBounds');
+    Reflect.deleteProperty(mapCommon, 'CoordinateType');
+  });
+  const padding = { top: 40, bottom: 110, left: 20, right: 20 };
+  await assert.rejects(scene.focusExploration(padding));
+  const blocks = new Map<number, Uint8Array>();
+  const middle = WORLD / 2;
+  reveal(new Map(), blocks, { x: middle, y: middle });
+  storage.persist(storage.session, blocks, explored(blocks));
+  await scene.focusExploration(padding);
+  assert.deepEqual(move.mock.calls.at(-1)!.arguments[0], { target: { latitude: 0, longitude: offset }, zoom: 17 });
+  const more = new Map<number, Uint8Array>();
+  reveal(storage.blocks, more, { x: middle - 64, y: middle + 50 });
+  reveal(storage.blocks, more, { x: middle + 72, y: middle + 128 });
+  storage.persist(storage.session, more, storage.area + explored(more));
+  const { north, south, west, east } = storage.statistics.bounds;
+  await scene.focusExploration(padding);
+  assert.deepEqual(move.mock.calls.at(-1)!.arguments[0], {
+    bounds: { northeast: { latitude: north.latitude, longitude: east.longitude + offset },
+      southwest: { latitude: south.latitude, longitude: west.longitude + offset } }, padding
+  });
+  position.zoom = 19;
+  scene.track(true);
+  await scene.focusExploration(padding, west);
+  assert.deepEqual(move.mock.calls.at(-1)!.arguments[0], {
+    target: { latitude: west.latitude, longitude: west.longitude + offset }, zoom: 19
+  });
+  const pending = scene.focusExploration(padding, north);
+  scene.setDatabase(storage.createDatabase('Other'));
+  await pending;
+  assert.equal(move.mock.callCount(), 3);
+});
 
 test('changing languages updates the attached map without saving a new camera position', async t => {
   const { scene, controller, save } = await home(t);
