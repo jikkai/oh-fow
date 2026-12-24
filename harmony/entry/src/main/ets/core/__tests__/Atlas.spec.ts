@@ -79,7 +79,8 @@ test('nearby streets within one block remain distinct on the local map without m
   const blocks = new Map<number, Uint8Array>();
   for (const x of [1, 6, 50]) reveal(new Map(), blocks, { x: WORLD / 2 + x, y: WORLD / 2 + x });
   const maps = views(blocks, ocean.slice().fill(255));
-  assert.equal(maps.global.visits.filter(Boolean).length, 1);
+  // More streets inside the same block must not intensify its halo on the globe.
+  assert.equal(maps.global.visits.reduce((sum, count) => sum + count), 1);
   assert.equal(maps.local!.visits.filter(Boolean).length, 3);
   assert.equal(maps.local!.land.some(Boolean), false);
 });

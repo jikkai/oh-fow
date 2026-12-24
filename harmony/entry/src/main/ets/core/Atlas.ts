@@ -1,8 +1,10 @@
+import type { IPoint } from './Fog';
 import { coordinate, origin } from './Fog';
 
 export const COLUMNS = 116;
 export const ROWS = 58;
 const LAND_WIDTH = 2048;
+export const MIN_LAND_SPAN = 2;
 
 export interface IDotMap {
   frame: IFrame;
@@ -55,12 +57,14 @@ export function detailedAtlas(blockCount: number, cells: number): boolean {
 export function atlas(blocks: Map<number, Uint8Array>, cells: number, mask: Uint8Array): IAtlas {
   const longitudes = new Set<number>();
   const detailed = detailedAtlas(blocks.size, cells);
-  const coordinates = new Float64Array((detailed ? cells : blocks.size) * 2);
+  // A world dot measures occupied blocks, even if we can resolve streets locally.
+  const overview = new Float64Array(blocks.size * 2);
+  const coordinates = detailed ? new Float64Array(cells * 2) : overview;
   let low = 90;
   let high = -90;
   let n = 0;
-  const visit = (x: number, y: number): void => {
-    const p = coordinate(x, y);
+  let index = 0;
+  const visit = (p: IPoint): void => {
     longitudes.add(p.longitude);
     low = Math.min(low, p.latitude);
     high = Math.max(high, p.latitude);
@@ -69,19 +73,22 @@ export function atlas(blocks: Map<number, Uint8Array>, cells: number, mask: Uint
   };
   for (const [key, bits] of blocks) {
     const start = origin(key);
+    const center = coordinate(start.x + 32, start.y + 32);
     if (!detailed) {
-      visit(start.x + 32, start.y + 32);
+      visit(center);
       continue;
     }
+    overview[index++] = center.longitude;
+    overview[index++] = center.latitude;
     for (let i = 0; i < bits.length; i++) {
       for (let byte = bits[i]; byte; byte &= byte - 1) {
-        visit(start.x + (i & 7) * 8 + Math.clz32(byte & -byte) - 24, start.y + (i >> 3));
+        visit(coordinate(start.x + (i & 7) * 8 + Math.clz32(byte & -byte) - 24, start.y + (i >> 3)));
       }
     }
   }
   const local = fit(longitudes, low, high);
   return {
-    global: dotMap(coordinates, mask, globe),
+    global: dotMap(overview, mask, globe),
     local: local === globe ? undefined : dotMap(coordinates, mask, local)
   };
 }
@@ -90,7 +97,7 @@ function dotMap(coordinates: Float64Array, mask: Uint8Array, frame: IFrame): IDo
   const land = new Uint8Array(COLUMNS * ROWS);
   const visits = new Uint32Array(COLUMNS * ROWS);
   // The offline mask cannot resolve street-level coastlines.
-  for (let row = 0; mask.length && frame.width >= 2 && row < ROWS; row++) {
+  for (let row = 0; mask.length && frame.width >= MIN_LAND_SPAN && row < ROWS; row++) {
     const lat = frame.north - (row + 0.5) * frame.height / ROWS;
     const y = Math.floor((90 - lat) * LAND_WIDTH / 360);
     for (let col = 0; col < COLUMNS; col++) {

@@ -135,9 +135,7 @@ export const messages = new Map<string, IMessage>([
   // Exploration and recording
   ['点阵底图加载失败，仅显示探索足迹。', { tw: '點陣底圖載入失敗，僅顯示探索足跡。', en: 'Couldn’t load the world map. Only explored areas are shown.' }],
   ['探索面积', { tw: '探索面積', en: 'Area explored' }],
-  ['已探索格数', { tw: '已探索格數', en: 'Cells explored' }],
-  ['显示精确值', { tw: '顯示精確值', en: 'Show precise value' }],
-  ['显示简略值', { tw: '顯示簡略值', en: 'Show rounded value' }],
+  ['已探索 {0} 格', { tw: '已探索 {0} 格', en: '{0} cells', one: '{0} cell' }],
   ['探索范围', { tw: '探索範圍', en: 'Explored extent' }],
   ['全览', { tw: '全覽', en: 'View all' }],
   ['最北', { tw: '最北', en: 'North' }],

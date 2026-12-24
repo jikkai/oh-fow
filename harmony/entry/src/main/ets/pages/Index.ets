@@ -22,6 +22,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { lightStatusIcons, readAppearance, usesDarkColors } from '../core/Appearance';
 import { Drawing } from '../core/Drawing';
 import { Eraser } from '../core/Eraser';
+import { coordinateText } from '../core/Exploration';
 import { areaText, changeText, coverageText, duration, formatLevelPercent, level } from '../core/Fog';
 import { readRingMode, ringHint, ringProgress } from '../core/LevelProgress';
 import { Localizer, readLanguage } from '../core/Localizer';
@@ -85,7 +86,6 @@ struct Index {
   @State vault: VaultState = new VaultState();
   @State latestSnapshot: number = 0;
   @State statistics: IExploration = { count: 0 };
-  @State preciseCoverage: boolean = false;
   @State insight: Insight = '探索';
   @State comparing: boolean = false;
   private historySelection?: IHistorySelection;
@@ -598,7 +598,6 @@ struct Index {
     // Prepare the first frame before navigation and keep the same foreground
     // subscriptions while switching between the map and either insight.
     this.insightsVisible = true;
-    this.preciseCoverage = false;
     this.showInsight(tab);
     this.open('探索与定位');
   }
@@ -1388,17 +1387,44 @@ struct Index {
   }
 
   @Builder
-  private explorationSummary() {
+  private extreme(label: string, icon: Resource, point: () => IPoint, latitude: boolean) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 9 }) {
+        SymbolGlyph(icon).fontSize(16).fontColor([$r('app.color.muted')])
+        Text(this.l10n.t(label)).fontSize(14).fontColor($r('app.color.muted'))
+        Text(coordinateText(point(), latitude)).layoutWeight(1).fontFeature('tnum 1')
+          .maxLines(1).minFontSize(11).maxFontSize(16).textAlign(TextAlign.End)
+          .fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
+        SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(11).fontColor([$r('app.color.muted')])
+      }.width('100%')
+    }.height(44).width('100%').padding({ left: 4, right: 4 }).borderRadius(10).backgroundColor(Color.Transparent)
+    .accessibilityText(this.l10n.t('在地图上查看{0}点', this.l10n.t(label)) + '，' + coordinateText(point(), latitude))
+    .onClick(() => this.viewExploration(point()))
+  }
+
+  private exploredCells(): string {
+    const count = this.statistics.count;
+    return this.l10n.t('已探索 {0} 格', count === 1 ? count : count.toLocaleString(this.l10n.locale));
+  }
+
+  @Builder
+  private explorationLinks() {
     Row({ space: 12 }) {
       Button({ type: ButtonType.Normal }) {
         Row({ space: 7 }) {
           SymbolGlyph($r('sys.symbol.externaldrive')).fontSize(19).fontColor([$r('app.color.blue')])
-          Text(this.database).fontSize(15).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: 'calc(100% - 46vp)' })
-          SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(11).fontColor([$r('app.color.muted')])
+          Column({ space: 1 }) {
+            Row({ space: 7 }) {
+              Text(this.database).fontSize(15).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+              SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(11).fontColor([$r('app.color.muted')])
+            }
+            Text(this.exploredCells()).maxLines(1).minFontSize(10).maxFontSize(11).fontColor($r('app.color.muted'))
+          }.alignItems(HorizontalAlign.Start).layoutWeight(1)
         }.width('100%')
       }.layoutWeight(1).height(44).padding(0).backgroundColor(Color.Transparent)
-      .accessibilityText(this.l10n.t('当前数据库，{0}', this.database)).accessibilityDescription(this.l10n.t('切换或管理数据库'))
+      .accessibilityText(this.l10n.t('当前数据库，{0}', this.database) + this.l10n.t('，') + this.exploredCells())
+      .accessibilityDescription(this.l10n.t('切换或管理数据库'))
       .onClick(() => this.open('数据库'))
       Button({ type: ButtonType.Normal }) {
         Row({ space: 7 }) {
@@ -1414,40 +1440,13 @@ struct Index {
         }
       }.height(44).padding(0).backgroundColor(Color.Transparent).onClick(() => this.calendar())
     }.width('100%')
-    Divider().color($r('app.color.separator'))
-    Column({ space: 4 }) {
-      Text(this.l10n.t('探索面积')).fontSize(14).fontColor($r('app.color.muted'))
-      Text(areaText(this.area)).maxLines(1).minFontSize(18).maxFontSize(30).fontFeature('tnum 1')
-        .fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
-    }.width('100%').alignItems(HorizontalAlign.Start).accessibilityGroup(true)
-    Row({ space: 12 }) {
-      Column({ space: 4 }) {
-        Text(this.l10n.t('已探索格数')).fontSize(13).fontColor($r('app.color.muted'))
-        Text(this.statistics.count.toLocaleString(this.l10n.locale)).maxLines(1).minFontSize(12).maxFontSize(20)
-          .fontFeature('tnum 1').fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start).accessibilityGroup(true)
-      Button({ type: ButtonType.Normal }) {
-        Column({ space: 4 }) {
-          Row({ space: 5 }) {
-            Text(this.l10n.t('全球覆盖率')).fontSize(13).fontColor($r('app.color.muted'))
-            if (this.area) {
-              SymbolGlyph($r('sys.symbol.info_circle')).fontSize(14).fontColor([$r('app.color.blue')])
-            }
-          }
-          Text(coverageText(this.area, this.preciseCoverage)).maxLines(1).minFontSize(10).maxFontSize(20)
-            .fontFeature('tnum 1').fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
-        }.width('100%').alignItems(HorizontalAlign.Start)
-      }.layoutWeight(1.2).height(48).padding(0).borderRadius(8).backgroundColor(Color.Transparent)
-      .accessibilityText(this.l10n.t('全球覆盖率') + ' ' + coverageText(this.area, this.preciseCoverage))
-      .accessibilityDescription(this.area ? this.l10n.t(this.preciseCoverage ? '显示简略值' : '显示精确值') : '')
-      .onClick(() => { if (this.area) this.preciseCoverage = !this.preciseCoverage; })
-    }.width('100%')
   }
 
   @Builder
   private stats() {
+    ExplorationMap({ currentStore: () => this.store!, area: this.area, statistics: this.statistics })
     Column({ space: 12 }) {
-      this.explorationSummary()
+      this.explorationLinks()
       Divider().color($r('app.color.separator'))
       Row({ space: 18 }) {
         LevelRing({ progress: ringProgress(this.area, this.session, this.ringMode), detail: true })
@@ -1461,16 +1460,8 @@ struct Index {
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%').accessibilityGroup(true)
-    }.padding({ left: 18, right: 18, top: 6, bottom: 16 }).width('100%')
-    .backgroundColor($r('app.color.surface')).borderRadius(22)
-    if (this.statistics.bounds) {
-      ExplorationMap({ currentStore: () => this.store!, statistics: this.statistics,
-        locate: (point?: IPoint) => this.viewExploration(point) })
-    } else {
-      this.note(this.l10n.t('长按地图底部的记录键开始探索，或在「设置 → 存档与备份」中导入 FWSS 或 VRSS。'))
-    }
-    if (this.session.started) {
-      Column({ space: 12 }) {
+      if (this.session.started) {
+        Divider().color($r('app.color.separator'))
         Row({ space: 8 }) {
           Text(this.session.active ? this.l10n.t('本次记录') : this.l10n.t('上次记录')).fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
           Text(new Date(this.session.started).toLocaleString(this.l10n.locale)).maxLines(1).minFontSize(10).maxFontSize(13)
@@ -1488,8 +1479,31 @@ struct Index {
               .fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
           }.layoutWeight(1).alignItems(HorizontalAlign.Start).accessibilityGroup(true)
         }.width('100%')
-      }.padding({ left: 18, right: 18, top: 16, bottom: 16 }).width('100%')
+      }
+    }.padding({ left: 18, right: 18, top: 6, bottom: 16 }).width('100%')
+    .backgroundColor($r('app.color.surface')).borderRadius(22)
+    if (this.statistics.bounds) {
+      Column() {
+        Row() {
+          Text(this.l10n.t('探索范围')).fontSize(17).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+          Blank()
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right')).fontSize(16).fontColor([$r('app.color.blue')])
+              Text(this.l10n.t('全览')).fontSize(15).fontWeight(FontWeight.Medium).fontColor($r('app.color.blue'))
+            }
+          }.height(44).padding({ left: 10, right: 4 }).backgroundColor(Color.Transparent)
+          .accessibilityText(this.l10n.t('在地图上查看全部足迹')).onClick(() => this.viewExploration())
+        }.width('100%').padding({ left: 4 })
+        Divider().color($r('app.color.separator'))
+        this.extreme('最北', $r('sys.symbol.arrow_up'), () => this.statistics.bounds!.north, true)
+        this.extreme('最南', $r('sys.symbol.arrow_down'), () => this.statistics.bounds!.south, true)
+        this.extreme('最西', $r('sys.symbol.arrow_left'), () => this.statistics.bounds!.west, false)
+        this.extreme('最东', $r('sys.symbol.arrow_right'), () => this.statistics.bounds!.east, false)
+      }.width('100%').padding({ top: 6, left: 14, right: 14, bottom: 6 })
       .backgroundColor($r('app.color.surface')).borderRadius(22)
+    } else {
+      this.note(this.l10n.t('长按地图底部的记录键开始探索，或在「设置 → 存档与备份」中导入 FWSS 或 VRSS。'))
     }
   }
 

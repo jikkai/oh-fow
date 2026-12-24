@@ -194,10 +194,9 @@ export function changeText(area: number, locale: Locale): string {
   return area < 1000000 ? Math.round(area).toLocaleString(locale) + ' m²' : areaText(area);
 }
 
-export function coverageText(area: number, precise: boolean = true): string {
+export function coverageText(area: number): string {
   if (!area) return '0%';
   const percent = area * 100 / GLOBAL_AREA;
-  if (!precise) return percent < 0.0001 ? '<0.0001%' : Number(percent.toFixed(4)) + '%';
   // Even one cell near the Mercator limit must have non-zero coverage.
   const zeros = Math.max(0, Math.ceil(-Math.log10(percent)) - 1);
   return percent.toFixed(Math.max(11, Math.min(14, zeros + 6))) + '%';

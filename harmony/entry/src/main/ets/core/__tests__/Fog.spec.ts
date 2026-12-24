@@ -67,16 +67,17 @@ test('total area keeps square metre precision below one km² and after a single 
   assert.equal(coverageText(0), '0%');
 });
 
-test('rounded coverage distinguishes an empty map from one polar cell and precision remains available', () => {
-  assert.equal(coverageText(0, false), '0%');
+test('world coverage stays precise on both sides of 0.0001% and for small areas', () => {
+  const threshold = GLOBAL_AREA / 1e6;
+  assert.equal(coverageText(threshold - 100), '0.00009999998%');
+  assert.equal(coverageText(threshold + 100), '0.00010000002%');
+  assert.equal(coverageText(1e10), '0.00196786711%');
+  assert.equal(coverageText(10000), '0.00000000196787%');
+});
+
+test('even the smallest polar cell has visible coverage in decimal notation', () => {
   const bits = new Uint8Array(512);
   bits[0] = 128;
   const polar = explored(new Map([[0, bits]]));
-  assert.equal(coverageText(polar, false), '<0.0001%');
-  assert.ok(Number.parseFloat(coverageText(polar)) > 0);
-  const threshold = GLOBAL_AREA / 1e6;
-  assert.equal(coverageText(threshold - 1, false), '<0.0001%');
-  assert.equal(coverageText(threshold + 1, false), '0.0001%');
-  assert.equal(coverageText(1e10, false), '0.002%');
-  assert.ok(Math.abs(Number.parseFloat(coverageText(10000)) - 1e6 / GLOBAL_AREA) < 1e-14);
+  assert.equal(coverageText(polar), '0.00000000000013%');
 });
