@@ -331,53 +331,60 @@ test('appearance switches recolor the standard map without losing layers or chan
   let mode = mapCommon.DayNightMode.DAY;
   let type = mapCommon.MapType.STANDARD;
   let traffic = false;
-  const styles: string[] = [];
+  let rules: IStyleRule[] = [];
   scene.ready(null, {
     setLogoPadding: noop, setBuildingEnabled: noop, getEventManager: () => ({ on: noop }),
     getDayNightMode: () => mode, setDayNightMode(value: number) { mode = value; traffic = false; },
     getMapType: () => type, setMapType(value: number) { type = value; traffic = false; },
     isTrafficEnabled: () => traffic, setTrafficEnabled(value: boolean) { traffic = value; },
-    async setCustomMapStyle(options: { styleContent: string }) { styles.push(options.styleContent); }
+    async setCustomMapStyle(options: { styleContent: string }) { rules = JSON.parse(options.styleContent); }
   });
   assert.equal(mode, mapCommon.DayNightMode.NIGHT);
   assert.equal(traffic, true);
+  const night = rules;
   scene.setDark(false);
   assert.equal(mode, mapCommon.DayNightMode.DAY);
   assert.equal(traffic, true);
-  assert.notEqual(styles.at(-1), styles[0]);
-  const rules = (): IStyleRule[] => JSON.parse(styles.at(-1)!);
+  const day = rules;
+  const color = (style: IStyleRule[], feature: string, options: string) =>
+    style.find(rule => rule.mapFeature === feature && rule.options === options)?.paint?.color;
+  assert.notEqual(color(day, 'landcover', 'geometry.fill'), color(night, 'landcover', 'geometry.fill'));
+  assert.notEqual(color(day, 'transit', 'geometry.stroke'), color(night, 'transit', 'geometry.stroke'));
   scene.setSatellite(true);
-  const hybrid = rules();
-  assert.ok(hybrid.some(rule => rule.mapFeature === 'road' && rule.options === 'labels.text.fill' && !rule.visibility));
-  assert.ok(hybrid.some(rule => rule.mapFeature === 'transit' && rule.visibility));
+  const hybrid = rules;
   assert.ok(!hybrid.some(rule => rule.mapFeature === 'landcover' || rule.mapFeature === 'water'));
+  for (const style of [day, night, hybrid]) {
+    const roads = style.filter(rule => rule.mapFeature === 'road' || rule.mapFeature.startsWith('road.'));
+    assert.equal(roads.find(rule => rule.options === 'labels.text.fill')?.visibility, false);
+    assert.ok(roads.every(rule => !rule.paint || rule.mapFeature === 'road.highway'), 'keep ordinary roads native');
+    const highway = color(style, 'road.highway', 'geometry.fill');
+    assert.ok(highway, 'highways remain highlighted with road names hidden');
+    assert.ok(style.some(rule => rule.mapFeature === 'transit' && rule.visibility));
+    const fill = style.find(rule => rule.mapFeature === 'transit' && rule.options === 'geometry.fill');
+    assert.ok((fill?.paint?.weight ?? 1) > 1);
+    assert.equal(fill?.paint?.color, undefined, 'preserve individual subway line colors');
+    const outline = color(style, 'transit', 'geometry.stroke');
+    assert.ok(outline && outline !== highway, 'railways have a distinct outline');
+  }
   scene.setDark(true);
   assert.equal(type, mapCommon.MapType.HYBRID);
   assert.equal(traffic, true);
-  assert.deepEqual(rules(), hybrid);
+  assert.deepEqual(rules, hybrid);
   scene.setSatellite(false);
   assert.equal(mode, mapCommon.DayNightMode.NIGHT);
   assert.equal(traffic, true);
-  const enabled = rules();
-  assert.ok(enabled.some(rule => rule.mapFeature === 'transit' && rule.visibility));
-  const roads = enabled.filter(rule => rule.mapFeature === 'road' || rule.mapFeature.startsWith('road.'));
-  assert.equal(roads.find(rule => rule.options === 'labels.text.fill')?.visibility, false);
-  assert.ok(roads.every(rule => !rule.paint), 'the map must not mute or thin ordinary roads');
-  const rail = enabled.find(rule => rule.mapFeature === 'transit' && rule.options === 'geometry.fill');
-  assert.ok((rail?.paint?.weight ?? 1) > 1);
-  assert.equal(rail?.paint?.color, undefined, 'preserve the individual subway line colors');
+  assert.deepEqual(rules, night);
 
   prefs.set('transit', '0');
   scene.setDetails();
-  const disabled = rules();
-  assert.ok(disabled.some(rule => rule.mapFeature === 'transit' && rule.visibility === false));
-  assert.ok(!disabled.some(rule => rule.mapFeature === 'transit' && rule.paint));
-  assert.deepEqual(disabled.filter(rule => rule.mapFeature !== 'transit'),
-    enabled.filter(rule => rule.mapFeature !== 'transit'));
+  assert.ok(rules.some(rule => rule.mapFeature === 'transit' && rule.visibility === false));
+  assert.ok(!rules.some(rule => rule.mapFeature === 'transit' && rule.paint));
+  assert.deepEqual(rules.filter(rule => rule.mapFeature !== 'transit'),
+    night.filter(rule => rule.mapFeature !== 'transit'));
   assert.equal(traffic, true);
   prefs.set('transit', '1');
   scene.setDetails();
-  assert.deepEqual(rules(), enabled);
+  assert.deepEqual(rules, night);
 });
 
 test('guidance follows map coordinates, expires stale cues, restores the plan and discards late fixes', async t => {

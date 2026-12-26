@@ -328,10 +328,13 @@ export class MapScene {
   setDetails(): void {
     const roads = this.store.value('roadNames') === '1';
     const transit = this.store.value('transit') === '1';
-    // On device the individual subway/railway selectors leave widths unchanged.
-    // Widen only transit fills so Map Kit retains line colors and railway dashes.
-    const railWidth = transit ? ',{ "mapFeature": "transit", "options": "geometry.fill", "paint": { "weight": 2 } }' : '';
     const night = this.options.dayNightMode === mapCommon.DayNightMode.NIGHT;
+    // On device Map Kit ignores transit.railway. Outline the tracks through
+    // transit and leave the fill color to the SDK for subway colors and rail dashes.
+    const railStroke = night || this.satellite ? '#39D2ED' : '#283553';
+    const tracks = transit ? `,
+      { "mapFeature": "transit", "options": "geometry.fill", "paint": { "weight": 2 } },
+      { "mapFeature": "transit", "options": "geometry.stroke", "paint": { "color": "${railStroke}", "weight": 3 } }` : '';
     const land = night ? '#314359' : '#E2EAF2';
     const water = night ? '#154778' : '#73B6E9';
     const background = this.satellite ? '' : `,
@@ -342,7 +345,9 @@ export class MapScene {
     this.controller?.setCustomMapStyle({ styleContent: `[
       { "mapFeature": "poi", "visibility": false },
       { "mapFeature": "road", "options": "labels.text.fill", "visibility": ${roads} },
-      { "mapFeature": "transit", "visibility": ${transit} }${railWidth}${background}
+      { "mapFeature": "road.highway", "options": "geometry.fill", "paint": { "color": "#FFAF40" } },
+      { "mapFeature": "road.highway", "options": "geometry.stroke", "paint": { "color": "#BE681B" } },
+      { "mapFeature": "transit", "visibility": ${transit} }${tracks}${background}
     ]` }).catch(() => this.update('底图样式暂不可用'));
   }
 
