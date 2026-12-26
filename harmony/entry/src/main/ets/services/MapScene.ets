@@ -1,5 +1,6 @@
 import type { common } from '@kit.AbilityKit';
 import type { BusinessError } from '@kit.BasicServicesKit';
+import type { MapLine } from '../core/Appearance';
 import type { Bitmap, ChangeFilter, IComparison, MapPhase } from '../core/Comparison';
 import type { Drawing } from '../core/Drawing';
 import type { Eraser, IGrid } from '../core/Eraser';
@@ -12,12 +13,25 @@ import { display } from '@kit.ArkUI';
 import { sensor } from '@kit.SensorServiceKit';
 import { map, mapCommon } from '@kit.MapKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { mapLineStyles } from '../core/Appearance';
 import { bearing } from '../core/Bearing';
 import { blockView, changeView } from '../core/Comparison';
 import { coordinate, distance, origin, project, WORLD } from '../core/Fog';
 import { followZoom } from '../core/Tracking';
 import { MistLayer } from './MistLayer';
 import { mapToWgs84, RouteLayer } from './RouteLayer';
+
+interface IMapPaint {
+  color?: string;
+  weight?: number;
+}
+
+interface IMapRule {
+  mapFeature: string;
+  options?: string;
+  paint?: IMapPaint;
+  visibility?: boolean;
+}
 
 const CAMERA_RETRIES = [1000, 3000, 10000];
 
@@ -325,30 +339,55 @@ export class MapScene {
     }
   }
 
+  // Only opt-outs are stored. The rail layer's visibility is a separate preference.
+  get nativeLines(): string[] {
+    const value = this.store.value('nativeMapLines');
+    return value ? value.split(',') : [];
+  }
+
+  setLineEnhanced(feature: MapLine, enabled: boolean): string[] {
+    const current = this.nativeLines;
+    const enhanced = !current.includes(feature);
+    if (enabled === enhanced) return current;
+    const next = enabled ? current.filter(line => line !== feature) : current.concat(feature);
+    this.store.save('nativeMapLines', next.join(','));
+    this.setDetails();
+    return next;
+  }
+
   setDetails(): void {
     const roads = this.store.value('roadNames') === '1';
     const transit = this.store.value('transit') === '1';
     const night = this.options.dayNightMode === mapCommon.DayNightMode.NIGHT;
-    // On device Map Kit ignores transit.railway. Outline the tracks through
-    // transit and leave the fill color to the SDK for subway colors and rail dashes.
-    const railStroke = night || this.satellite ? '#39D2ED' : '#283553';
-    const tracks = transit ? `,
-      { "mapFeature": "transit", "options": "geometry.fill", "paint": { "weight": 2 } },
-      { "mapFeature": "transit", "options": "geometry.stroke", "paint": { "color": "${railStroke}", "weight": 3 } }` : '';
-    const land = night ? '#314359' : '#E2EAF2';
-    const water = night ? '#154778' : '#73B6E9';
-    const background = this.satellite ? '' : `,
-      { "mapFeature": "landcover", "options": "geometry.fill", "paint": { "color": "${land}" } },
-      { "mapFeature": "landcover", "options": "labels.text.fill", "visibility": false },
-      { "mapFeature": "landcover.natural", "options": "geometry.fill", "paint": { "color": "${land}" } },
-      { "mapFeature": "water", "options": "geometry.fill", "paint": { "color": "${water}" } }`;
-    this.controller?.setCustomMapStyle({ styleContent: `[
-      { "mapFeature": "poi", "visibility": false },
-      { "mapFeature": "road", "options": "labels.text.fill", "visibility": ${roads} },
-      { "mapFeature": "road.highway", "options": "geometry.fill", "paint": { "color": "#FFAF40" } },
-      { "mapFeature": "road.highway", "options": "geometry.stroke", "paint": { "color": "#BE681B" } },
-      { "mapFeature": "transit", "visibility": ${transit} }${tracks}${background}
-    ]` }).catch(() => this.update('底图样式暂不可用'));
+    const native = this.nativeLines;
+    const rules: IMapRule[] = [
+      { mapFeature: 'poi', visibility: false },
+      { mapFeature: 'road', options: 'labels.text.fill', visibility: roads },
+      { mapFeature: 'transit', visibility: transit }
+    ];
+    for (const line of mapLineStyles(night || this.satellite)) {
+      const mapFeature = line.feature;
+      if (native.includes(mapFeature)) continue;
+      if (mapFeature === 'transit') {
+        if (!transit) continue;
+        // Map Kit ignores transit.railway on device. Leave the fill color to the
+        // SDK so subway colors and railway dashes survive the wider outline.
+        rules.push({ mapFeature, options: 'geometry.fill', paint: { weight: 2 } });
+        rules.push({ mapFeature, options: 'geometry.stroke', paint: { color: line.color, weight: 3 } });
+      } else {
+        rules.push({ mapFeature, options: 'geometry.fill', paint: { color: line.color } });
+        if (line.edge) rules.push({ mapFeature, options: 'geometry.stroke', paint: { color: line.edge } });
+      }
+    }
+    if (!this.satellite) {
+      const land = night ? '#314359' : '#E2EAF2';
+      const water = night ? '#154778' : '#73B6E9';
+      rules.push({ mapFeature: 'landcover', options: 'geometry.fill', paint: { color: land } });
+      rules.push({ mapFeature: 'landcover', options: 'labels.text.fill', visibility: false });
+      rules.push({ mapFeature: 'landcover.natural', options: 'geometry.fill', paint: { color: land } });
+      rules.push({ mapFeature: 'water', options: 'geometry.fill', paint: { color: water } });
+    }
+    this.controller?.setCustomMapStyle({ styleContent: JSON.stringify(rules) }).catch(() => this.update('底图样式暂不可用'));
   }
 
   private async corrected(p: IPoint, requireCorrection: boolean = false): Promise<mapCommon.LatLng> {

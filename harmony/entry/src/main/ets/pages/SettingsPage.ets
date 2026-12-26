@@ -179,7 +179,9 @@ export struct SettingsPage {
         this.ringChoice('本级放大')
         this.ringChoice('本次点阵')
       }.width('100%')
-    }.width('100%').padding({ left: 13, right: 13, top: 3, bottom: 14 })
+      Divider().color($r('app.color.separator')).margin({ top: 12 })
+      this.link($r('sys.symbol.map'), '地图增强')
+    }.width('100%').padding({ left: 13, right: 13, top: 3 })
     .backgroundColor($r('app.color.surface')).borderRadius(20)
   }
 

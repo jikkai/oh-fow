@@ -63,11 +63,13 @@ async function home(t: TestContext, initial = '') {
     store.db.close();
   });
   const position = { target: { latitude: 31.5, longitude: 121.5 }, zoom: 10 };
+  let style: IStyleRule[] = [];
   const controller = {
     setLanguage: t.mock.fn(), setLogoPadding: noop, setBuildingEnabled: noop, getEventManager: () => ({
       on: (name: string, action: () => void) => events.set(name, action)
     }), getDayNightMode: () => mapCommon.DayNightMode.DAY, isTrafficEnabled: () => false,
-    setCustomMapStyle: async () => {}, getCameraPosition: () => position
+    async setCustomMapStyle(options: { styleContent: string }) { style = JSON.parse(options.styleContent); },
+    getCameraPosition: () => position
   };
   scene.ready(null, controller);
   events.get('mapLoad')!();
@@ -75,7 +77,7 @@ async function home(t: TestContext, initial = '') {
   const block = () => store.db.exec(`CREATE TRIGGER refuse_camera BEFORE INSERT ON meta WHEN NEW.name='camera'
     BEGIN SELECT RAISE(ABORT,'unavailable'); END;`);
   const unblock = () => store.db.exec('DROP TRIGGER refuse_camera');
-  return { scene, storage, position, controller, warnings, status, save, block, unblock,
+  return { scene, storage, position, controller, warnings, status, save, block, unblock, rules: () => style,
     idle: () => events.get('cameraIdle')!(), read: () => JSON.parse(storage.value('camera') || 'null') };
 }
 
@@ -356,15 +358,17 @@ test('appearance switches recolor the standard map without losing layers or chan
   for (const style of [day, night, hybrid]) {
     const roads = style.filter(rule => rule.mapFeature === 'road' || rule.mapFeature.startsWith('road.'));
     assert.equal(roads.find(rule => rule.options === 'labels.text.fill')?.visibility, false);
-    assert.ok(roads.every(rule => !rule.paint || rule.mapFeature === 'road.highway'), 'keep ordinary roads native');
-    const highway = color(style, 'road.highway', 'geometry.fill');
-    assert.ok(highway, 'highways remain highlighted with road names hidden');
+    const classes = ['road.highway', 'road.national', 'road.province'];
+    assert.ok(roads.every(rule => !rule.paint || classes.includes(rule.mapFeature)), 'keep local streets native');
+    const colors = classes.map(feature => color(style, feature, 'geometry.fill'));
+    assert.ok(colors.every(Boolean), 'road classes remain highlighted with names hidden');
+    assert.equal(new Set(colors).size, classes.length, 'each road class has its own color');
     assert.ok(style.some(rule => rule.mapFeature === 'transit' && rule.visibility));
     const fill = style.find(rule => rule.mapFeature === 'transit' && rule.options === 'geometry.fill');
     assert.ok((fill?.paint?.weight ?? 1) > 1);
     assert.equal(fill?.paint?.color, undefined, 'preserve individual subway line colors');
     const outline = color(style, 'transit', 'geometry.stroke');
-    assert.ok(outline && outline !== highway, 'railways have a distinct outline');
+    assert.ok(outline && !colors.includes(outline), 'railways have a distinct outline');
   }
   scene.setDark(true);
   assert.equal(type, mapCommon.MapType.HYBRID);
@@ -385,6 +389,58 @@ test('appearance switches recolor the standard map without losing layers or chan
   prefs.set('transit', '1');
   scene.setDetails();
   assert.deepEqual(rules, night);
+});
+
+test('each enhancement restores only its own native lines and leaves layer visibility intact', async t => {
+  const { scene, storage, rules } = await home(t);
+  storage.save('transit', '1');
+  storage.save('roadNames', '1');
+  scene.setDetails();
+  const original = rules();
+  for (const feature of ['road.highway', 'road.national', 'road.province', 'transit'] as const) {
+    scene.setLineEnhanced(feature, false);
+    assert.deepEqual(rules(), original.filter(rule => rule.mapFeature !== feature || !rule.paint));
+    scene.setLineEnhanced(feature, true);
+    assert.deepEqual(rules(), original);
+  }
+  storage.save('transit', '0');
+  scene.setLineEnhanced('transit', false);
+  scene.setLineEnhanced('transit', true);
+  assert.ok(rules().some(rule => rule.mapFeature === 'transit' && rule.visibility === false));
+  assert.ok(!rules().some(rule => rule.mapFeature === 'transit' && rule.paint));
+});
+
+test('line choices made in another database survive restart and a failed change keeps the saved selection', async t => {
+  const db = database();
+  t.after(() => db.db.close());
+  const primary = await Storage.open({ store: db });
+  primary.save('transit', '1');
+  const noop = () => {};
+  const scene = new MapScene({}, primary, 80, false, 'zh-CN', noop, noop, noop, noop);
+  t.after(() => scene.destroy());
+  scene.setLineEnhanced('road.national', false);
+  const flight = primary.createDatabase('Flight');
+  scene.setDatabase(flight);
+  scene.setLineEnhanced('transit', false);
+  scene.setLineEnhanced('road.province', false);
+  scene.setLineEnhanced('road.province', true);
+  db.db.exec("CREATE TRIGGER refuse_setting BEFORE INSERT ON meta BEGIN SELECT RAISE(ABORT,'disk full'); END");
+  assert.throws(() => scene.setLineEnhanced('road.national', true), /disk full/);
+  db.db.exec('DROP TRIGGER refuse_setting');
+
+  const reopened = await Storage.open({ store: db });
+  const map = new MapScene({}, reopened.useDatabase(primary.id), 80, false, 'zh-CN', noop, noop, noop, noop);
+  t.after(() => map.destroy());
+  let rules: IStyleRule[] = [];
+  map.ready(null, {
+    setLogoPadding: noop, setBuildingEnabled: noop, getEventManager: () => ({ on: noop }),
+    getDayNightMode: () => mapCommon.DayNightMode.DAY, isTrafficEnabled: () => false,
+    async setCustomMapStyle(options: { styleContent: string }) { rules = JSON.parse(options.styleContent); }
+  });
+  assert.ok(rules.some(rule => rule.mapFeature === 'transit' && rule.visibility));
+  const enhanced = new Set(rules.filter(rule => rule.paint).map(rule => rule.mapFeature));
+  assert.ok(enhanced.has('road.highway') && enhanced.has('road.province'));
+  assert.ok(!enhanced.has('transit') && !enhanced.has('road.national'));
 });
 
 test('guidance follows map coordinates, expires stale cues, restores the plan and discards late fixes', async t => {

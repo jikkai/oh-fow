@@ -24,7 +24,8 @@ Built with ArkTS, ArkUI, and C++ for HarmonyOS 26 phones and tablets. No account
 - Tap **View all** to fit all explored areas on the main map. Tap **North**, **South**, **West**, or **East** to jump to the farthest visited cell in that direction. Coordinates use WGS84 and show six decimal places. Both actions stop the map from following your location and leave any active recording running.
 - **Fog styles and path width**: In **Map & Fog**, tap the thumbnails to switch fog color and opacity. Adjusting **Path Width** updates all four preview cards and the live map in sync without altering explored area.
 - Under **Map & Fog**, choose a standard map or [hybrid satellite imagery](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/map-common/) with a road overlay. Both maps let you toggle live traffic, transit and rail, and road names independently. These choices persist across map types and databases. Live traffic is off by default and uses color to show congestion when enabled.
-- Highways and urban expressways appear in orange even when **Road names** is off. Turn on **Rail** to see railway tracks outlined in dark blue on the light map and bright cyan on the dark and satellite maps. Subway lines keep their individual colors.
+- In **Settings → Map enhancements**, you can adjust **Freeways and expressways**, **National roads**, **Provincial roads**, and **Rail** independently. All four enhancements are on by default. Turn one off to restore the original map style for that category. These preferences apply to all databases on this device. Use **Map & fog → Rail** to show or hide rail lines.
+- Freeways and expressways appear in orange, national roads in pale gold, and provincial roads in blue-gray. Local streets retain their original colors. Railway tracks have a dark blue outline on the light map and a cyan outline on dark and satellite maps. Subway lines keep their individual colors.
 
 ## Satellites and Recording Quality
 

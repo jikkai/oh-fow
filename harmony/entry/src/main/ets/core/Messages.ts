@@ -152,6 +152,14 @@ export const messages = new Map<string, IMessage>([
   ['探索足迹', { tw: '探索足跡', en: 'Explored' }],
   ['全球覆盖率', { tw: '全球覆蓋率', en: 'Coverage' }],
   ['地图与迷雾', { tw: '地圖與迷霧', en: 'Map & fog' }],
+  ['地图增强', { tw: '地圖增強', en: 'Map enhancements' }],
+  ['高速公路与快速路', { tw: '高速公路與快速道路', en: 'Freeways and expressways' }],
+  ['国道', { tw: '國道', en: 'National roads' }],
+  ['省道', { tw: '省道', en: 'Provincial roads' }],
+  ['关闭增强后，该类线路恢复底图原有样式。地铁与铁路的显示由「地图与迷雾」控制。', {
+    tw: '關閉增強後，該類路線會恢復底圖原有樣式。捷運與鐵路的顯示由「地圖與迷霧」控制。',
+    en: 'Turn off an enhancement to restore the original map style for that category. Use Map & fog to show or hide rail lines.'
+  }],
   ['操作', { tw: '操作', en: 'Tools' }],
   ['探索', { tw: '探索', en: 'Explore' }],
   ['定位', { tw: '定位', en: 'Location' }],

@@ -44,6 +44,7 @@ import { ExplorationMap } from './ExplorationMap';
 import { ProgressNotice, showNotice } from './Feedback';
 import { FogSample } from './FogSample';
 import { LevelRing } from './LevelRing';
+import { MapEnhancements } from './MapEnhancements';
 import { OpenSourceLicenses } from './OpenSourceLicenses';
 import { RecordButton } from './RecordButton';
 import { RoutePanel } from './RoutePanel';
@@ -1801,6 +1802,8 @@ struct Index {
               changed: (store: Storage) => this.databaseChanged(store) })
           } else if (name === 'Wi-Fi 自动暂停') {
             WifiSettings({ rule: this.wifi, save: (rule: IWifiRule): boolean => this.saveWifi(rule) })
+          } else if (name === '地图增强') {
+            MapEnhancements({ scene: this.scene!, dark: this.satellite || this.dark() })
           } else if (name === '设置') {
             SettingsPage({
               appearance: this.appearance, ringMode: this.ringMode,
