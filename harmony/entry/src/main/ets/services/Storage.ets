@@ -18,7 +18,7 @@ import { Drawing } from '../core/Drawing';
 import { Exploration } from '../core/Exploration';
 import { History } from '../core/History';
 import { GPX_LIMIT, parseGpx } from '../core/Gpx';
-import { expand, explored, flatten, mergeChanges, preview } from '../core/Fog';
+import { expand, flatten, mergeChanges, preview } from '../core/Fog';
 
 export interface ISession {
   active: boolean;
@@ -248,7 +248,10 @@ export class Storage {
     }
     const style = this.value('style');
     if (style) this.style = JSON.parse(style) as IStyle;
-    this.area = explored(this.blocks);
+    // Build the index during the required area scan so opening Exploration
+    // never needs to walk the entire library again after a cold start.
+    this.exploration = new Exploration(this.blocks);
+    this.area = this.exploration.area;
     this.db.executeSync('UPDATE libraries SET area=? WHERE id=? AND area<>?', [this.area, this.id, this.area]);
   }
 

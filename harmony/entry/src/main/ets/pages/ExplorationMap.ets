@@ -1,12 +1,21 @@
 import type { AnimatorResult } from '@kit.ArkUI';
-import type { IAtlas, IDotMap, IDotPositions } from '../core/Atlas';
+import type { IAtlas, IAtlasInput, IDotMap, IDotPositions } from '../core/Atlas';
 import type { IExploration } from '../core/Exploration';
 import type { Storage } from '../services/Storage';
 import { accessibility } from '@kit.AccessibilityKit';
-import { atlas, COLUMNS, detailedAtlas, dotPositions, MIN_LAND_SPAN, ROWS } from '../core/Atlas';
+import { taskpool } from '@kit.ArkTS';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { atlas, COLUMNS, dotPositions, MIN_LAND_SPAN, prepareAtlas, ROWS } from '../core/Atlas';
 import { coverageText } from '../core/Fog';
 import { Localizer } from '../core/Localizer';
 import { showNotice } from './Feedback';
+
+@Concurrent
+function buildAtlas(input: IAtlasInput, land: Uint8Array): IAtlas {
+  return atlas(input, land);
+}
+
+let landMask: Uint8Array | undefined;
 
 @Component
 export struct ExplorationMap {
@@ -17,24 +26,38 @@ export struct ExplorationMap {
   @State focused: boolean = false;
   @State canFocus: boolean = false;
   private canvas = new CanvasRenderingContext2D(new RenderingContextSettings(true));
-  private land = new Uint8Array(0);
+  private active = false;
+  private generation = 0;
+  private revision = -1;
+  private task?: taskpool.Task;
   private library?: Storage;
-  private blockCount = -1;
-  private detailed = false;
+  private overviewBlocks = -1;
   private maps?: IAtlas;
   private motion?: AnimatorResult;
   private progress = 0;
 
   aboutToAppear(): void {
-    try {
-      this.land = this.getUIContext().getHostContext()!.resourceManager.getRawFileContentSync('land.bin');
-    } catch {
-      showNotice(this.getUIContext(), this.l10n.t('点阵底图加载失败，仅显示探索足迹。'));
-    }
+    this.active = true;
+    this.onProgress();
   }
 
   aboutToDisappear(): void {
+    this.active = false;
+    this.library = undefined;
+    this.cancelTask();
     this.stopMotion();
+  }
+
+  private cancelTask(): void {
+    this.generation++;
+    const task = this.task;
+    this.task = undefined;
+    if (!task) return;
+    try {
+      taskpool.cancel(task);
+    } catch {
+      // A completed task can still have its result queued on the UI thread.
+    }
   }
 
   private stopMotion(): void {
@@ -45,16 +68,73 @@ export struct ExplorationMap {
   }
 
   private onProgress(): void {
+    if (!this.active) return;
     const store = this.currentStore();
     if (this.library !== store) {
       this.stopMotion();
+      this.canFocus = false;
       this.focused = false;
       this.progress = 0;
-    } else if (!this.detailed && this.blockCount === store.blocks.size) {
-      // Inside an existing block the overview dot stays in the same place.
-      return;
+      if (this.maps) {
+        this.maps = undefined;
+        this.draw();
+      }
+    } else {
+      // onShown can publish the initial statistics twice. Recording within
+      // an existing block leaves the overview unchanged, but a replacement
+      // can move every dot without changing the number of blocks.
+      if (this.revision === store.revision) return;
+      if (store.session.active && this.revision + 1 === store.revision && this.overviewBlocks === store.blocks.size) {
+        this.revision = store.revision;
+        return;
+      }
     }
-    this.maps = undefined;
+    this.cancelTask();
+    this.library = store;
+    this.revision = store.revision;
+    const generation = this.generation;
+    const input = prepareAtlas(store.blocks, this.statistics.count);
+    this.overviewBlocks = input.bits ? -1 : input.keys.length;
+    this.loadMap(input, generation).catch(() => {
+      if (generation !== this.generation) return;
+      this.library = undefined;
+      hilog.warn(0, 'Fow', 'Cannot draw the exploration map');
+    });
+  }
+
+  private async loadMap(input: IAtlasInput, generation: number): Promise<void> {
+    if (!landMask) {
+      try {
+        landMask = await this.getUIContext().getHostContext()!.resourceManager.getRawFileContent('land.bin');
+      } catch {
+        if (generation === this.generation) {
+          showNotice(this.getUIContext(), this.l10n.t('点阵底图加载失败，仅显示探索足迹。'));
+        }
+      }
+    }
+    if (generation !== this.generation) return;
+    const land = landMask ?? new Uint8Array(0);
+    let maps: IAtlas | undefined;
+    try {
+      const task = new taskpool.Task(buildAtlas, input, land);
+      // Keep the cached mask and the snapshot available if the worker fails.
+      task.setTransferList([]);
+      this.task = task;
+      maps = await taskpool.execute(task) as IAtlas;
+    } catch {
+      if (generation !== this.generation) return;
+      hilog.warn(0, 'Fow', 'Exploration map worker unavailable');
+    }
+    if (generation !== this.generation) return;
+    this.task = undefined;
+    if (!maps?.global) maps = atlas(input, land);
+    this.maps = maps;
+    this.canFocus = !!maps.local;
+    if (!this.canFocus) {
+      this.stopMotion();
+      this.focused = false;
+      this.progress = 0;
+    }
     this.draw();
   }
 
@@ -91,21 +171,8 @@ export struct ExplorationMap {
   private draw(): void {
     const ctx = this.canvas;
     if (!ctx.width || !ctx.height) return;
-    if (!this.maps) {
-      this.library = this.currentStore();
-      const blocks = this.library.blocks;
-      const cells = this.statistics.count;
-      this.maps = atlas(blocks, cells, this.land);
-      this.blockCount = blocks.size;
-      this.detailed = detailedAtlas(this.blockCount, cells);
-      this.canFocus = !!this.maps.local;
-      if (!this.canFocus) {
-        this.stopMotion();
-        this.focused = false;
-        this.progress = 0;
-      }
-    }
     ctx.clearRect(0, 0, ctx.width, ctx.height);
+    if (!this.maps) return;
     const local = this.maps.local;
     const t = this.progress;
     if (!local || t <= 0 || t >= 1) {

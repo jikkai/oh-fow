@@ -1,6 +1,6 @@
 import type { ICell, IPoint } from './Fog';
 import type { Locale } from './Localizer';
-import { bitCount, coordinate, origin } from './Fog';
+import { blockArea, coordinate } from './Fog';
 import { numberText } from './Numbers';
 
 export interface IBounds {
@@ -18,7 +18,9 @@ export interface IExploration {
 // Keep both coordinates of each visited cell. Ties must resolve to the same
 // place after SQLite reloads the blocks in a different order.
 export class Exploration {
+  area = 0;
   private count = 0;
+  private delta = new Uint8Array(512);
   private north: ICell = { x: 0, y: Infinity };
   private south: ICell = { x: 0, y: -Infinity };
   private west: ICell = { x: Infinity, y: 0 };
@@ -28,26 +30,27 @@ export class Exploration {
     blocks.forEach((bits, key) => this.include(key, bits));
   }
 
+  private visit = (y: number, left: number, right: number, count: number): void => {
+    this.count += count;
+    if (left < this.west.x || (left === this.west.x && y < this.west.y)) this.west = { x: left, y };
+    if (right > this.east.x || (right === this.east.x && y < this.east.y)) this.east = { x: right, y };
+    if (y < this.north.y || (y === this.north.y && left < this.north.x)) this.north = { x: left, y };
+    if (y > this.south.y || (y === this.south.y && left < this.south.x)) this.south = { x: left, y };
+  };
+
   // Recording, drawing and merges only add bits. An erasure can move any
   // extreme inward, so discard this index on the first removed bit.
   include(key: number, bits: Uint8Array, before?: Uint8Array): boolean {
     if (!bits.length) return false;
-    const start = origin(key);
-    for (let i = 0; i < bits.length; i++) {
-      const old = before ? before[i] : 0;
-      if (old & ~bits[i]) return false;
-      const byte = bits[i] & ~old;
-      if (!byte) continue;
-      this.count += bitCount(byte);
-      const y = start.y + (i >> 3);
-      const x = start.x + (i & 7) * 8;
-      const left = x + Math.clz32(byte) - 24;
-      const right = x + Math.clz32(byte & -byte) - 24;
-      if (left < this.west.x || (left === this.west.x && y < this.west.y)) this.west = { x: left, y };
-      if (right > this.east.x || (right === this.east.x && y < this.east.y)) this.east = { x: right, y };
-      if (y < this.north.y || (y === this.north.y && left < this.north.x)) this.north = { x: left, y };
-      if (y > this.south.y || (y === this.south.y && left < this.south.x)) this.south = { x: left, y };
+    let added = bits;
+    if (before) {
+      added = this.delta;
+      for (let i = 0; i < bits.length; i++) {
+        if (before[i] & ~bits[i]) return false;
+        added[i] = bits[i] & ~before[i];
+      }
     }
+    this.area += blockArea(key, added, this.visit);
     return true;
   }
 

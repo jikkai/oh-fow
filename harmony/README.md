@@ -157,6 +157,8 @@ New FWSS backups use the filename `Snapshot-YYYYMMDDTHHmmss±HHmm.fwss`. Both ma
 
 ## Data and Validation Boundaries
 
+When a database opens, the app counts explored cells and finds the four extreme points during the area calculation. Opening **Explore** reuses these results. The dot map loads its land mask asynchronously and computes the global and local views in a background task. Large databases send only block IDs to the task.
+
 Whenever a valid fix adds new exploration cells, modified 64 × 64 bitmap blocks (512 bytes each) and session state are immediately written to the local relational database. While valid fixes continue arriving without adding new cells, session state is saved roughly every 15 seconds. The app saves the last camera viewport and never stores point-by-point trip logs. Fixes with an accuracy radius over 35 m, age over 15 seconds, or clear jumps are filtered out. Area is calculated row by row by latitude. Single snapshots are capped at 100 MiB for import, export, and network transfer.
 
 ## Development

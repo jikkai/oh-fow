@@ -50,20 +50,39 @@ function fit(longitudes: Set<number>, low: number, high: number): IFrame {
 
 // Preserve nearby streets in small libraries without expanding a large
 // archive into millions of coordinates on the UI thread.
-export function detailedAtlas(blockCount: number, cells: number): boolean {
+function detailedAtlas(blockCount: number, cells: number): boolean {
   return blockCount <= 512 && cells <= 65536;
 }
 
-export function atlas(blocks: Map<number, Uint8Array>, cells: number, mask: Uint8Array): IAtlas {
+export interface IAtlasInput {
+  keys: Uint32Array;
+  cells: number;
+  bits?: Uint8Array;
+}
+
+// TaskPool may take ownership of the buffers. Never send the live bitmaps.
+// At overview resolution only block centres matter, even for a local view.
+export function prepareAtlas(blocks: Map<number, Uint8Array>, cells: number): IAtlasInput {
+  const keys = new Uint32Array(blocks.size);
+  const bits = detailedAtlas(blocks.size, cells) ? new Uint8Array(blocks.size * 512) : undefined;
+  let index = 0;
+  blocks.forEach((block, key) => {
+    keys[index] = key;
+    if (bits) bits.set(block, index * 512);
+    index++;
+  });
+  return { keys, cells, bits };
+}
+
+export function atlas(input: IAtlasInput, mask: Uint8Array): IAtlas {
   const longitudes = new Set<number>();
-  const detailed = detailedAtlas(blocks.size, cells);
+  const bits = input.bits;
   // A world dot measures occupied blocks, even if we can resolve streets locally.
-  const overview = new Float64Array(blocks.size * 2);
-  const coordinates = detailed ? new Float64Array(cells * 2) : overview;
+  const overview = new Float64Array(input.keys.length * 2);
+  const coordinates = bits ? new Float64Array(input.cells * 2) : overview;
   let low = 90;
   let high = -90;
   let n = 0;
-  let index = 0;
   const visit = (p: IPoint): void => {
     longitudes.add(p.longitude);
     low = Math.min(low, p.latitude);
@@ -71,17 +90,17 @@ export function atlas(blocks: Map<number, Uint8Array>, cells: number, mask: Uint
     coordinates[n++] = p.longitude;
     coordinates[n++] = p.latitude;
   };
-  for (const [key, bits] of blocks) {
-    const start = origin(key);
+  for (let index = 0; index < input.keys.length; index++) {
+    const start = origin(input.keys[index]);
     const center = coordinate(start.x + 32, start.y + 32);
-    if (!detailed) {
+    if (!bits) {
       visit(center);
       continue;
     }
-    overview[index++] = center.longitude;
-    overview[index++] = center.latitude;
-    for (let i = 0; i < bits.length; i++) {
-      for (let byte = bits[i]; byte; byte &= byte - 1) {
+    overview[index * 2] = center.longitude;
+    overview[index * 2 + 1] = center.latitude;
+    for (let i = 0; i < 512; i++) {
+      for (let byte = bits[index * 512 + i]; byte; byte &= byte - 1) {
         visit(coordinate(start.x + (i & 7) * 8 + Math.clz32(byte & -byte) - 24, start.y + (i >> 3)));
       }
     }

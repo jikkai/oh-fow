@@ -36,10 +36,6 @@ export const GLOBAL_AREA = 4 * Math.PI * RADIUS * RADIUS * Math.sin(LIMIT * RAD)
 const COUNTS = new Uint8Array(256);
 for (let i = 1; i < 256; i++) COUNTS[i] = COUNTS[i >> 1] + (i & 1);
 
-export function bitCount(byte: number): number {
-  return COUNTS[byte];
-}
-
 export function keyAt(x: number, y: number): number {
   return ((y >> 13) * 512 + (x >> 13)) * 16384 + ((y >> 6) & 127) * 128 + ((x >> 6) & 127);
 }
@@ -60,19 +56,42 @@ export function coordinate(x: number, y: number): IPoint {
   return { longitude: x * 360 / WORLD - 180, latitude: Math.atan(Math.sinh(Math.PI * (1 - 2 * y / WORLD))) / RAD };
 }
 
+// Neighbouring blocks reuse up to 64 latitudes. Match the exact row
+// before reusing its area, including when a track crosses a block boundary.
+const cachedRows = new Int32Array(64).fill(-1);
+const rowAreas = new Float64Array(64);
+
 function cellArea(y: number): number {
-  const angle = Math.PI * (1 - 2 * y / WORLD);
-  const step = 2 * Math.PI / WORLD;
-  return RADIUS * RADIUS * step * (Math.tanh(angle) - Math.tanh(angle - step));
+  const row = y & 63;
+  if (cachedRows[row] !== y) {
+    const angle = Math.PI * (1 - 2 * y / WORLD);
+    const step = 2 * Math.PI / WORLD;
+    rowAreas[row] = RADIUS * RADIUS * step * (Math.tanh(angle) - Math.tanh(angle - step));
+    cachedRows[row] = y;
+  }
+  return rowAreas[row];
 }
 
-export function blockArea(key: number, bytes: Uint8Array): number {
+export function blockArea(key: number, bytes: Uint8Array,
+  visit?: (y: number, left: number, right: number, count: number) => void): number {
   let area = 0;
-  const y = origin(key).y;
+  if (!bytes.length) return 0;
+  const start = origin(key);
+  // A row is 64 cells, with the westernmost cell in the high bit.
+  const rows = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   for (let row = 0; row < 64; row++) {
+    const offset = row * 8;
+    const first = rows.getUint32(offset);
+    const last = rows.getUint32(offset + 4);
+    if (!(first | last)) continue;
     let count = 0;
-    for (let i = 0; i < 8; i++) count += bitCount(bytes[row * 8 + i]);
-    if (count) area += count * cellArea(y + row);
+    for (let i = offset; i < offset + 8; i++) count += COUNTS[bytes[i]];
+    area += count * cellArea(start.y + row);
+    if (visit) {
+      const left = first ? Math.clz32(first) : 32 + Math.clz32(last);
+      const right = last ? 32 + Math.clz32(last & -last) : Math.clz32(first & -first);
+      visit(start.y + row, start.x + left, start.x + right, count);
+    }
   }
   return area;
 }

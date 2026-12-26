@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { atlas, COLUMNS, dotPositions, ROWS } from '../Atlas';
+import { atlas, COLUMNS, dotPositions, prepareAtlas, ROWS } from '../Atlas';
 import { Exploration } from '../Exploration';
 import { keyAt, project, reveal, WORLD } from '../Fog';
 
@@ -16,7 +16,7 @@ function places(points: number[][]): Map<number, Uint8Array> {
 }
 
 function views(blocks: Map<number, Uint8Array>, mask: Uint8Array) {
-  return atlas(blocks, new Exploration(blocks).summary().count, mask);
+  return atlas(prepareAtlas(blocks, new Exploration(blocks).summary().count), mask);
 }
 
 const ocean = new Uint8Array(2048 * 1024 / 8);
@@ -90,7 +90,22 @@ test('large libraries keep a bounded overview while the statistics count all ind
   for (let i = 0; i < 17; i++) blocks.set(keyAt(WORLD / 2 + 64 * i, WORLD / 2), new Uint8Array(512).fill(255));
   const stats = new Exploration(blocks).summary();
   assert.equal(stats.count, 17 * 4096);
-  const maps = atlas(blocks, stats.count, ocean);
+  const maps = atlas(prepareAtlas(blocks, stats.count), ocean);
   assert.equal(maps.local!.visits.reduce((sum, n) => sum + n), blocks.size);
   assert.equal(maps.local!.visits.filter(Boolean).length, blocks.size);
+});
+
+test('transferring a map preview preserves the database and isolates later recording changes', () => {
+  const blocks = new Map<number, Uint8Array>();
+  for (const x of [1, 63, 68]) reveal(new Map(), blocks, { x, y: WORLD / 2 });
+  const preview = prepareAtlas(blocks, 3);
+  const payload = structuredClone(preview, { transfer: [preview.keys.buffer, preview.bits!.buffer] });
+  const changed = new Map<number, Uint8Array>();
+  reveal(blocks, changed, { x: 16, y: WORLD / 2 });
+  for (const [key, bits] of changed) blocks.set(key, bits);
+  const before = atlas(payload, ocean);
+  const after = views(blocks, ocean);
+  assert.equal(before.local!.visits.reduce((sum, count) => sum + count), 3);
+  assert.equal(after.local!.visits.reduce((sum, count) => sum + count), 4);
+  assert.deepEqual(before.global, after.global);
 });
