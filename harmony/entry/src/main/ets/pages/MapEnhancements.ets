@@ -7,6 +7,7 @@ import { fogAlpha } from '../core/Mist';
 import { percentText } from '../core/Numbers';
 import { showNotice } from './Feedback';
 import { FogSample } from './FogSample';
+import { SettingsSection } from './SettingsSection';
 
 @Component
 export struct MapEnhancements {
@@ -56,12 +57,6 @@ export struct MapEnhancements {
   }
 
   @Builder
-  private heading(title: string) {
-    Text(this.l10n.t(title)).fontSize(15).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
-      .width('100%').padding({ left: 6, top: 4 }).accessibilityGroup(true)
-  }
-
-  @Builder
   private option(key: MapSwitch, label: string) {
     Row({ space: 12 }) {
       Text(this.l10n.t(label)).fontSize(15).fontColor($r('app.color.ink')).layoutWeight(1)
@@ -107,10 +102,11 @@ export struct MapEnhancements {
   }
 
   @Builder
-  private mapDisplay() {
-    Column() {
+  private follow() {
+    SettingsSection({ title: this.l10n.t('定位与跟随') }) {
       Row({ space: 6 }) {
-        Text(this.l10n.t('地图朝向')).minFontSize(12).maxFontSize(15).maxLines(1)
+        Text(this.l10n.t('地图朝向')).minFontSize(13).maxFontSize(15)
+          .heightAdaptivePolicy(TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST)
           .fontColor($r('app.color.ink')).layoutWeight(1)
         Select([{ value: this.l10n.t('正北朝上') }, { value: this.l10n.t('行进方向朝上') }])
           .value(this.l10n.t(this.prefs.enabled.includes('courseUp') ? '行进方向朝上' : '正北朝上'))
@@ -121,7 +117,8 @@ export struct MapEnhancements {
       }.width('100%').constraintSize({ minHeight: 52 })
       Divider().color($r('app.color.separator'))
       Row({ space: 6 }) {
-        Text(this.l10n.t('跟随缩放')).minFontSize(12).maxFontSize(15).maxLines(1)
+        Text(this.l10n.t('跟随缩放')).minFontSize(13).maxFontSize(15)
+          .heightAdaptivePolicy(TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST)
           .fontColor($r('app.color.ink')).layoutWeight(1)
         Select([{ value: this.l10n.t('保持当前') }, { value: this.l10n.t('按速度调整') }])
           .value(this.l10n.t(this.prefs.enabled.includes('speedZoom') ? '按速度调整' : '保持当前'))
@@ -132,7 +129,8 @@ export struct MapEnhancements {
       }.width('100%').constraintSize({ minHeight: 52 })
       Divider().color($r('app.color.separator'))
       Row({ space: 6 }) {
-        Text(this.l10n.t('定位精度圆圈')).minFontSize(12).maxFontSize(15).maxLines(1)
+        Text(this.l10n.t('定位精度圆圈')).minFontSize(13).maxFontSize(15)
+          .heightAdaptivePolicy(TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST)
           .fontColor($r('app.color.ink')).layoutWeight(1)
         Select(this.rings.map((item: AccuracyRing): SelectOption => ({ value: this.ringLabel(item) })))
           .value(this.ringLabel(this.prefs.accuracy)).selected(this.rings.indexOf(this.prefs.accuracy))
@@ -140,9 +138,15 @@ export struct MapEnhancements {
           .accessibilityDescription(this.l10n.t('定位精度圆圈'))
           .onSelect((index: number) => this.save((next: IMapPreferences) => { next.accuracy = this.rings[index]; }))
       }.width('100%').constraintSize({ minHeight: 52 })
-      Divider().color($r('app.color.separator'))
+    }
+  }
+
+  @Builder
+  private mapDisplay() {
+    SettingsSection({ title: this.l10n.t('地图显示') }) {
       Row({ space: 6 }) {
-        Text(this.l10n.t('地图文字大小')).minFontSize(12).maxFontSize(15).maxLines(1)
+        Text(this.l10n.t('地图文字大小')).minFontSize(13).maxFontSize(15)
+          .heightAdaptivePolicy(TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST)
           .fontColor($r('app.color.ink')).layoutWeight(1)
         Select(this.sizes.map((item: MapTextSize): SelectOption => ({ value: this.sizeLabel(item) })))
           .value(this.sizeLabel(this.prefs.textSize)).selected(this.sizes.indexOf(this.prefs.textSize))
@@ -152,7 +156,7 @@ export struct MapEnhancements {
       }.width('100%').constraintSize({ minHeight: 52 })
       Divider().color($r('app.color.separator'))
       this.option('scale', '地图比例尺')
-    }.width('100%').padding({ left: 16, right: 14 }).borderRadius(18).backgroundColor($r('app.color.surface'))
+    }
   }
 
   @Builder
@@ -183,21 +187,20 @@ export struct MapEnhancements {
   }
 
   build() {
-    Column({ space: 10 }) {
-      this.heading('迷雾与探索')
-      Column() {
+    Column({ space: 18 }) {
+      this.follow()
+      this.mapDisplay()
+      SettingsSection({ title: this.l10n.t('迷雾与探索') }) {
         this.fogControl()
         Divider().color($r('app.color.separator'))
+        this.option('recent', '本次新增探索高亮')
+      }
+      SettingsSection({ title: this.l10n.t('路线规划') }) {
         this.option('fadeFog', '规划路线时淡化迷雾')
         Divider().color($r('app.color.separator'))
         this.option('unexplored', '未探索路段高亮')
-        Divider().color($r('app.color.separator'))
-        this.option('recent', '本次新增探索高亮')
-      }.width('100%').padding({ left: 16, right: 14 }).borderRadius(18).backgroundColor($r('app.color.surface'))
-      this.heading('地图显示')
-      this.mapDisplay()
-      this.heading('底图细节')
-      Column() {
+      }
+      SettingsSection({ title: this.l10n.t('底图细节') }) {
         this.option('buildings', '建筑物')
         Divider().color($r('app.color.separator'))
         this.option('water', '水域增强')
@@ -207,18 +210,17 @@ export struct MapEnhancements {
         this.option('boundaries', '行政区边界')
         Divider().color($r('app.color.separator'))
         this.option('satelliteRoads', '卫星地图路网')
-      }.width('100%').padding({ left: 16, right: 14 }).borderRadius(18).backgroundColor($r('app.color.surface'))
-      this.heading('道路与铁路')
-      Column() {
+      }
+      SettingsSection({ title: this.l10n.t('道路与铁路') }) {
         ForEach(mapLineStyles(this.dark || this.scene!.satellite), (line: IMapLineStyle, index: number) => {
           if (index > 0) {
             Divider().color($r('app.color.separator')).margin({ left: 46 })
           }
           this.choice(line)
         }, (line: IMapLineStyle) => line.feature + line.color)
-      }.width('100%').padding({ left: 16, right: 14 }).borderRadius(18).backgroundColor($r('app.color.surface'))
+      }
       Text(this.l10n.t('关闭增强后，该类线路恢复底图原有样式。地铁与铁路的显示由「地图与迷雾」控制。'))
-        .fontSize(14).lineHeight(21).fontColor($r('app.color.muted')).padding({ left: 6, right: 6 }).width('100%')
+        .fontSize(14).lineHeight(21).fontColor($r('app.color.muted')).padding({ left: 14, right: 14 }).width('100%')
     }.width('100%')
   }
 }

@@ -4,6 +4,16 @@ Built with ArkTS, ArkUI, and C++ for HarmonyOS 26 phones and tablets. No account
 
 [Development & Build](#development) · [Import & Export](#import-and-export) · [WebDAV Backup](#backup)
 
+## Settings
+
+| Section | Options |
+| --- | --- |
+| General | Language, units, appearance |
+| Map & exploration | Map enhancements, bottom bar metric, level progress ring, milestone haptics |
+| Location & recording | Recording mode, satellite only, Wi-Fi auto-pause, keep screen on during recording, record button haptics |
+| Data management | Databases, archives & backups |
+| App information | Data & privacy, about |
+
 ## Usage
 
 - **Settings → Language** offers System (default), Simplified Chinese, Traditional Chinese (Taiwan), English, German, Japanese, and Korean. The selection applies to all databases and changes the interface, map labels, and number formatting. An area shown as 1,234.567890 km² in English or Chinese appears as 1.234,567890 km² in German. Display precision and exported GPX coordinates stay the same. Unsupported system languages use Simplified Chinese. Bus lines and stop names retain the text returned by the route service. Permission prompts follow the system language.
@@ -12,12 +22,12 @@ Built with ArkTS, ArkUI, and C++ for HarmonyOS 26 phones and tablets. No account
 - **Appearance**: Under **Settings → Appearance**, choose **Follow System** (default), **Light**, or **Dark**. The selection is stored locally and shared across all databases. Standard maps switch day and night palettes alongside the UI, while satellite imagery and the chosen fog style stay unchanged. Appearance preview swatches render synthetic streets without reading your current location.
 - **Map gestures**: Pan across the map, pinch to zoom, or double-tap to zoom in. Tap the map or swipe up/down on the bottom dock to collapse or expand the toolbar.
 - Tap the **location arrow** on the right to follow your position with north up by default. The map keeps its current zoom unless it is below level 10, in which case it zooms to level 17. Panning or zooming stops following while the blue dot continues to update. Tap the filled arrow again to hide the dot. The dock indicator keeps updating. Outside a recording, the popover shows the latest accuracy for up to 30 seconds.
-- **Settings → Map enhancements → Map orientation** lets you choose **North up** or **Course up**. Course up uses the direction of travel during following and guidance. The map holds its heading at rest and returns to north up after you pan or zoom.
+- **Settings → Map enhancements → Location & follow mode → Map orientation** lets you choose **North up** or **Course up**. Course up uses the direction of travel during following and guidance. The map holds its heading at rest and returns to north up after you pan or zoom.
 - **Follow zoom** defaults to **Keep current**. Choose **By speed** to zoom in for walking and out for cycling and driving. A new speed range must last four seconds before the zoom changes.
 - **Heading indicator**: The cone and arrow on the blue dot indicate device heading. When the orientation sensor is unavailable, course over ground reported by location services is used while moving. Without reliable heading data, only the position dot is shown. Orientation sensor subscriptions stop when leaving the map.
 - Tap the **signal bars** on the right side of the dock to see the estimated position error and satellite readings. The indicator next to **Background** shows background location permission while idle and background task status while recording. Tap the accuracy row to open **Location** and check permissions.
 - **Recording control**. Hold the red button in the center of the dock for about 650 ms until the outer ring fills to start or stop recording. Release early to cancel. The button vibrates once when a long press triggers a start or stop. Turn this off under **Settings → Record button haptics**. The setting is on by default and shared across all databases. A white stop square appears while recording. A short tap shows instructions. Screen reader users can confirm the action using the button’s accessibility controls. Open **Location** to check permissions, stop recording, or handle an interruption. Background location access allows recording with the screen locked. With foreground-only access, leaving the app interrupts recording. You can resume or end the session when you return.
-- **Level ring and dock metric**: The ring on the dock displays your current level and level progress beside the active database name and exploration metric. Tap the bottom-left area to open the summary popover and switch the persistent dock metric between **Explored Area** and **Coverage** (saved locally). Total area uses six decimal places in km² or seven in mi². During recording the dock shows the area gained in m² or ft² above the timer.
+- **Level ring and dock metric**: The ring on the dock displays your current level and level progress beside the active database name and exploration metric. Choose **Area explored** or **Coverage** in **Settings → Bottom bar metric** or in the bottom-left summary. Both controls share the same local preference. Total area uses six decimal places in km² or seven in mi². During recording the dock shows the area gained in m² or ft² above the timer.
 - **Settings → Level progress ring** applies to the dock and the Exploration page across all databases. The blue ring shows overall progress through the level. **Level only** hides the yellow ring and dots. **Zoomed** (default) divides each level into equal laps of roughly 1,000–8,000 m². The target increases with your level. The Exploration page shows how much area remains until the next lap.
 - **Session dots** sets a target of 100–800 m² per dot based on your level at the start of recording. Ten dots complete a lap. At level 245, for example, each dot represents 400 m² and a Level Detail lap covers 4,000 m². Level changes, switching styles, pausing, and resuming preserve your progress. The last session’s dots remain visible until a new recording starts.
 - **Milestone haptics** is off by default and independent of the record button. When enabled, you get one light tap per level in **Level only**, per completed gold lap in **Zoomed**, or per completed dot in **Session dots**. Crossing multiple milestones at once produces separate taps. Completing a lap at a level boundary counts once.
@@ -66,7 +76,7 @@ Open **Settings → Wi-Fi Auto-Pause** to add the currently connected network or
 
 ## Recording Modes
 
-Tap the signal bars in the dock and switch modes at the bottom of the popover. Switching during a session preserves the elapsed timer and gained area. The selection is stored locally and shared across all databases. All three modes request location updates at 1-second intervals; actual delivery depends on the system.
+Choose **Settings → Recording mode** or tap the signal bars in the dock and switch modes at the bottom of the popover. Switching during a session preserves the elapsed timer and gained area. The selection is stored locally and shared across all databases. All three modes request location updates at 1-second intervals; actual delivery depends on the system.
 
 - **Auto** (default) shows the detected movement state beside accuracy. High-speed travel is confirmed only after two consecutive segments agree in speed and direction, at which point the first segment is backfilled. Movement returns to normal when speed drops below 160 km/h to reduce rapid switching near the threshold.
 - **Standard** is suited for walking, cycling, and driving, filtering jumps over 200 km/h.
@@ -82,7 +92,7 @@ The system may freeze background location when the device stays [stationary for 
 
 ## Multiple Databases
 
-To open the database selector, tap the database name on **Explore**, **Databases** in the bottom-left summary, or **Switch** in **Settings → Archives & backups**. Switching from **Archives & backups** returns to that page and refreshes explored area, local snapshots, and backup status. Creating a new database automatically opens the empty database, and the active selection persists across app launches. End any active recording before managing databases.
+To open the database selector, choose **Settings → Databases**, tap the database name on **Explore**, **Databases** in the bottom-left summary, or **Switch** in **Settings → Archives & backups**. Switching from **Archives & backups** returns to that page and refreshes explored area, local snapshots, and backup status. Creating a new database automatically opens the empty database, and the active selection persists across app launches. End any active recording before managing databases.
 
 - Each database independently stores explored cells, area, level, recording session, local snapshots, and backup progress. Recording, drawing, erasing, route imports, archive restores, and exports apply only to the current database. Basemaps, fog styles, and dock display preferences are shared.
 - Tap the more button beside another database and choose **Merge into Current Database**. Preview the gained area and resulting total; confirming merges only newly explored regions. The source database stays unchanged, and a pre-merge local snapshot is created first if the target database already has data.

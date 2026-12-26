@@ -11,7 +11,7 @@ interface IMessage {
 }
 
 export const messages = new Map<string, IMessage>([
-  ['地图朝向', { tw: '地圖朝向', en: 'Map orientation', de: 'Kartenausrichtung', ja: '地図の向き', ko: '지도 방향' }],
+  ['地图朝向', { tw: '地圖朝向', en: 'Map orientation', de: 'Ausrichtung', ja: '地図の向き', ko: '지도 방향' }],
   ['正北朝上', { tw: '正北朝上', en: 'North up', de: 'Norden oben', ja: '北を上に', ko: '북쪽이 위로' }],
   ['行进方向朝上', { tw: '行進方向朝上', en: 'Course up', de: 'Fahrtrichtung oben', ja: '進行方向を上に', ko: '진행 방향이 위로' }],
   ['跟随缩放', { tw: '跟隨縮放', en: 'Follow zoom', de: 'Zoom beim Folgen', ja: '追従時のズーム', ko: '위치 추적 시 확대' }],
@@ -1020,7 +1020,7 @@ export const messages = new Map<string, IMessage>([
   }],
 
   // Level and record controls
-  ['本次点阵', { tw: '本次點陣', en: 'Session dots', de: 'Sitzungspunkte', ja: '今回のドット', ko: '이번 기록 점' }],
+  ['本次点阵', { tw: '本次點陣', en: 'Session dots', de: 'Tourpunkte', ja: '今回のドット', ko: '이번 기록 점' }],
   ['本级进度 {0}', { tw: '本級進度 {0}', en: 'Level progress {0}', de: 'Stufenfortschritt {0}', ja: 'レベル進捗 {0}', ko: '레벨 진행률 {0}' }],
   ['等级 {0}', { tw: '等級 {0}', en: 'Level {0}', de: 'Stufe {0}', ja: 'レベル {0}', ko: '레벨 {0}' }],
   ['无法读取开源许可', { tw: '無法讀取開放原始碼授權', en: 'Couldn’t load open source licenses', de: 'Open-Source-Lizenzen konnten nicht geladen werden',
@@ -1160,6 +1160,14 @@ export const messages = new Map<string, IMessage>([
   ['，参与定位 {0} 颗', { tw: '，參與定位 {0} 顆', en: ', {0} used', de: ', {0} genutzt', ja: '、使用中 {0} 基', ko: ', 사용 중 {0}개' }],
 
   // Settings
+  ['通用', { tw: '一般', en: 'General', de: 'Allgemein', ja: '一般', ko: '일반' }],
+  ['地图与探索', { tw: '地圖與探索', en: 'Map & exploration', de: 'Karte und Erkundung', ja: '地図と探索', ko: '지도 및 탐색' }],
+  ['定位与记录', { tw: '定位與記錄', en: 'Location & recording', de: 'Ortung und Aufzeichnung', ja: '位置情報と記録', ko: '위치 및 기록' }],
+  ['数据管理', { tw: '資料管理', en: 'Data management', de: 'Datenverwaltung', ja: 'データ管理', ko: '데이터 관리' }],
+  ['应用信息', { tw: 'App 資訊', en: 'App information', de: 'App-Informationen', ja: 'アプリ情報', ko: '앱 안내' }],
+  ['底栏指标', { tw: '底欄指標', en: 'Bottom bar metric', de: 'Untere Leiste', ja: '下部バーの表示', ko: '하단 표시 항목' }],
+  ['记录模式', { tw: '記錄模式', en: 'Recording mode', de: 'Aufnahmemodus', ja: '記録モード', ko: '기록 모드' }],
+  ['定位与跟随', { tw: '定位與跟隨', en: 'Location & follow mode', de: 'Standort und Folgemodus', ja: '現在地と追従', ko: '위치 및 따라가기' }],
   ['外观，{0}', { tw: '外觀，{0}', en: 'Appearance, {0}', de: 'Darstellung, {0}', ja: '外観、{0}', ko: '화면 모드, {0}' }],
   ['{0}，{1}', { tw: '{0}，{1}', en: '{0}, {1}', de: '{0}, {1}', ja: '{0}、{1}', ko: '{0}, {1}' }],
   ['语言', { tw: '語言', en: 'Language', de: 'Sprache', ja: '言語', ko: '언어' }],

@@ -1971,7 +1971,9 @@ struct Index {
             MapEnhancements({ scene: this.scene!, style: this.style, dark: this.dark() })
           } else if (name === '设置') {
             SettingsPage({
-              appearance: this.appearance, ringMode: this.ringMode,
+              appearance: this.appearance, ringMode: this.ringMode, database: this.database,
+              showCoverage: this.showCoverage, chooseMetric: (coverage: boolean) => this.selectMetric(coverage),
+              trackMode: this.trackMode, chooseTrackMode: (mode: TrackMode) => this.selectMode(mode),
               rank: level(this.area).rank, activeStartRank: this.session.active ? this.session.startRank : undefined,
               wifi: this.wifi, satelliteOnly: this.satelliteOnly, keepScreenOn: this.keepScreenOn, active: this.running,
               recordHaptics: this.recordHaptics, changeHaptics: (enabled: boolean) => this.setRecordHaptics(enabled),
