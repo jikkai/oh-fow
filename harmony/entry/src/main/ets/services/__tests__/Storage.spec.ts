@@ -108,9 +108,11 @@ test('the primary preserves its blocks and preferences across creation, switchin
   original.save('wifiStop', rule);
   original.save('keepScreenOn', '1');
   original.save('recordHaptics', '0');
+  original.save('milestoneHaptics', '1');
   original.save('levelRing', '本次点阵');
   original.save('appearance', '深色');
   original.save('language', 'de');
+  original.save('units', 'imperial');
   original.snapshot();
   const flight = original.createDatabase('Flight');
   assert.equal(flight.blocks.size, 0);
@@ -125,7 +127,9 @@ test('the primary preserves its blocks and preferences across creation, switchin
   assert.equal(flight.value('levelRing'), '本次点阵');
   assert.equal(flight.value('appearance'), '深色');
   assert.equal(flight.value('language'), 'de');
+  assert.equal(flight.value('units'), 'imperial');
   assert.equal(flight.value('recordHaptics'), '0');
+  assert.equal(flight.value('milestoneHaptics'), '1');
   flight.save('recordHaptics', '1');
   flight.save('language', 'zh-TW');
   flight.save('appearance', '浅色');
@@ -151,6 +155,7 @@ test('the primary preserves its blocks and preferences across creation, switchin
   assert.equal(readRingMode(main.value('levelRing')), '仅等级');
   assert.equal(main.value('appearance'), '浅色');
   assert.equal(main.value('language'), 'zh-TW');
+  assert.equal(main.value('units'), 'imperial');
   assert.deepEqual(main.blocks, tile(1));
   assert.equal(main.revision, revision);
   assert.equal(main.files().length, 1);

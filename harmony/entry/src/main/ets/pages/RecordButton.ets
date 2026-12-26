@@ -1,7 +1,7 @@
 import type { AnimatorResult } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { vibrator } from '@kit.SensorServiceKit';
 import { Localizer } from '../core/Localizer';
+import { vibrate } from '../services/Haptics';
 
 const HOLD_MS = 650;
 
@@ -43,15 +43,6 @@ export struct RecordButton {
       if (this.motion === motion) this.progress = value;
     };
     motion.play();
-  }
-
-  private async vibrate(): Promise<void> {
-    const effectId = this.running ? vibrator.HapticFeedback.EFFECT_SHARP : vibrator.HapticFeedback.EFFECT_HARD;
-    if (await vibrator.isSupportEffect(effectId)) {
-      await vibrator.startVibration({ type: 'preset', effectId }, { usage: 'touch' });
-    } else {
-      await vibrator.startVibration({ type: 'time', duration: 40 }, { usage: 'touch' });
-    }
   }
 
   private discScale(): number {
@@ -101,7 +92,7 @@ export struct RecordButton {
           if (!this.holding || this.pending) return;
           this.resetHold();
           if (this.haptics) {
-            this.vibrate().catch(() => hilog.warn(0, 'Fow', 'Record button haptics unavailable'));
+            vibrate(this.running ? 'stop' : 'start').catch(() => hilog.warn(0, 'Fow', 'Record button haptics unavailable'));
           }
           this.toggle();
         }),

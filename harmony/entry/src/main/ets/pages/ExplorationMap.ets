@@ -4,7 +4,7 @@ import type { IExploration } from '../core/Exploration';
 import type { Storage } from '../services/Storage';
 import { accessibility } from '@kit.AccessibilityKit';
 import { atlas, COLUMNS, detailedAtlas, dotPositions, MIN_LAND_SPAN, ROWS } from '../core/Atlas';
-import { areaText, coverageText } from '../core/Fog';
+import { coverageText } from '../core/Fog';
 import { Localizer } from '../core/Localizer';
 import { showNotice } from './Feedback';
 
@@ -170,7 +170,7 @@ export struct ExplorationMap {
       Row({ space: 8 }) {
         Column({ space: 3 }) {
           Text(this.l10n.t('探索面积')).fontSize(14).fontColor('#C8DEFA')
-          Text(areaText(this.area, this.l10n.locale)).maxLines(1).minFontSize(16).maxFontSize(32)
+          Text(this.l10n.units.area(this.area)).maxLines(1).minFontSize(16).maxFontSize(32)
             .fontWeight(FontWeight.Bold).fontColor(Color.White)
         }.alignItems(HorizontalAlign.Start).layoutWeight(1).accessibilityGroup(true)
         if (this.canFocus) {

@@ -2,8 +2,8 @@ import type { Eraser, IGrid } from '../core/Eraser';
 import type { ICell } from '../core/Fog';
 import type { MapScene } from '../services/MapScene';
 import { gridCell } from '../core/Eraser';
-import { changeText } from '../core/Fog';
 import { Localizer } from '../core/Localizer';
+import { overEditTools } from '../core/MapLayout';
 import { showNotice } from './Feedback';
 
 @Component
@@ -13,6 +13,7 @@ export struct EraserPanel {
   @Require scene?: MapScene;
   cancel: () => void = () => {};
   save: () => void = () => {};
+  @Prop floating: boolean = false;
   @StorageLink('statusBarHeight') top: number = 0;
   @StorageLink('safeLeft') safeLeft: number = 0;
   @StorageLink('safeRight') safeRight: number = 0;
@@ -101,7 +102,8 @@ export struct EraserPanel {
   private insideMap(p: TouchObject): boolean {
     const ui = this.getUIContext();
     return p.x >= ui.px2vp(this.safeLeft) && p.x < this.canvas.width - ui.px2vp(this.safeRight) &&
-      p.y >= ui.px2vp(this.top) && p.y < this.canvas.height - ui.px2vp(this.bottom) - 112;
+      p.y >= ui.px2vp(this.top) && p.y < this.canvas.height - ui.px2vp(this.bottom) &&
+      !overEditTools(p.x, p.y, this.canvas.width, this.canvas.height - ui.px2vp(this.bottom), this.floating);
   }
 
   private singleTouch(event: TouchEvent): void {
@@ -210,7 +212,8 @@ export struct EraserPanel {
           .onReady(() => this.loadGrid())
       }
       if (this.tool !== '移动') {
-        Canvas(this.canvas).width('100%').height('100%').opacity(0.7)
+        Canvas(this.canvas).width('100%').height('100%')
+          .onReady(() => { this.activeTap = false; this.resetStroke(); }).opacity(0.7)
           .hitTestBehavior(HitTestMode.Block).onTouch((event: TouchEvent) => {
             if (this.tool === '单格') this.singleTouch(event);
             else this.touch(event);
@@ -221,7 +224,7 @@ export struct EraserPanel {
           Button(this.l10n.t('取消')).height(40).fontSize(15).backgroundColor(Color.Transparent).fontColor($r('app.color.blue'))
             .onClick(this.cancel)
           Column({ space: 2 }) {
-            Text(this.undo ? this.l10n.t('待擦除 {0}', changeText(this.removed, this.l10n.locale)) : this.l10n.t('橡皮擦'))
+            Text(this.undo ? this.l10n.t('待擦除 {0}', this.l10n.units.change(this.removed)) : this.l10n.t('橡皮擦'))
               .minFontSize(12).maxFontSize(16).fontWeight(FontWeight.Bold).maxLines(1).fontColor($r('app.color.ink'))
             Text(this.tool === '单格' ? this.l10n.t('点蓝格擦除，红格待保存') : this.tool === '涂抹' ? this.l10n.t('在轨迹上涂抹，松手预览') : this.l10n.t('移动或缩放，选择要擦除的区域'))
               .minFontSize(11).maxFontSize(12).maxLines(2).textAlign(TextAlign.Center).fontColor($r('app.color.muted'))
@@ -257,8 +260,10 @@ export struct EraserPanel {
             .accessibilityText(this.l10n.t('重做')).onClick(() => { this.edit!.redo(); this.refresh(); })
         }.width('100%').height(46)
       }.width('100%').constraintSize({ maxWidth: 600 }).backgroundColor($r('app.color.surface'))
-        .enabled(!this.busy).borderRadius({ topLeft: 16, topRight: 16 })
-        .padding({ top: 6, bottom: this.getUIContext().px2vp(this.bottom) + 8,
+        .enabled(!this.busy)
+        .borderRadius({ topLeft: 16, topRight: 16, bottomLeft: this.floating ? 16 : 0, bottomRight: this.floating ? 16 : 0 })
+        .margin({ bottom: this.floating ? this.getUIContext().px2vp(this.bottom) + 16 : 0 })
+        .padding({ top: 6, bottom: this.floating ? 8 : this.getUIContext().px2vp(this.bottom) + 8,
           left: this.getUIContext().px2vp(this.safeLeft) + 10, right: this.getUIContext().px2vp(this.safeRight) + 10 })
         .shadow({ radius: 15, color: '#24112338', offsetY: -1 })
     }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent)

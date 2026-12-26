@@ -6,7 +6,7 @@ import { inflateSync } from 'node:zlib';
 import { Drawing } from '../Drawing';
 import { Eraser } from '../Eraser';
 import { coordinate, explored, keyAt, WORLD } from '../Fog';
-import { prepareTile, touchesTile } from '../Mist';
+import { fogAlpha, prepareTile, touchesTile } from '../Mist';
 
 const { renderTile }: { renderTile(tile: ITile): ArrayBuffer } = createRequire(import.meta.url)('../../../../../../build/mist.node');
 
@@ -42,6 +42,31 @@ function pixelAt(tile: ArrayBuffer, x: number, y: number) {
 function alphaAt(tile: ArrayBuffer, x: number, y: number): number {
   return pixelAt(tile, x, y).a;
 }
+
+test('all five transparency steps lighten both blank and explored tiles without fading the gold recording highlight', () => {
+  const bits = new Uint8Array(512);
+  bits[0] = 0x80;
+  const blocks = new Map([[keyAt(WORLD / 2, WORLD / 2), bits]]);
+  for (const heavy of [false, true]) {
+    const style = { white: false, heavy, width: 1 };
+    let previous = 256;
+    let highlight;
+    for (let i = 0; i <= 4; i++) {
+      const opacity = fogAlpha(heavy, i);
+      const tile = prepareTile(blocks, 65536, 65536, 17, 0, 0, style, opacity);
+      const image = renderTile({ ...tile, recentOrigins: tile.origins, recentPixels: tile.pixels });
+      const blank = renderTile(prepareTile(new Map(), 65536, 65536, 17, 0, 0, style, opacity));
+      const fog = alphaAt(image, 200, 200);
+      assert.ok(fog > 0 && fog < previous);
+      assert.equal(fog, alphaAt(blank, 0, 0));
+      const gold = pixelAt(image, 0, 0);
+      assert.ok(gold.a > 0 && gold.r > gold.g && gold.g > gold.b);
+      if (highlight) assert.deepEqual(gold, highlight);
+      highlight = gold;
+      previous = fog;
+    }
+  }
+});
 
 test('snapshot additions are distinct from live gold, removals stay visible through the pattern and filters leave common cells untouched', () => {
   const key = keyAt(WORLD / 2, WORLD / 2);

@@ -36,6 +36,7 @@ export class MistLayer {
   private highlights: () => Map<number, Uint8Array>;
   private losses?: () => Map<number, Uint8Array> | undefined;
   private style: IStyle;
+  private alpha: () => number;
   private view: IMistTile[] = [];
   private mounted = new Map<string, IMountedTile>();
   private parked = new Map<string, IMountedTile>();
@@ -53,7 +54,7 @@ export class MistLayer {
   private disposed = false;
 
   constructor(context: common.UIAbilityContext, controller: map.MapComponentController,
-    blocks: () => Map<number, Uint8Array>, style: IStyle, highlights: () => Map<number, Uint8Array>,
+    blocks: () => Map<number, Uint8Array>, style: IStyle, alpha: () => number, highlights: () => Map<number, Uint8Array>,
     losses?: () => Map<number, Uint8Array> | undefined) {
     this.context = context;
     this.controller = controller;
@@ -62,13 +63,21 @@ export class MistLayer {
     this.losses = losses;
     this.empty = !blocks().size;
     this.style = style;
+    this.alpha = alpha;
   }
 
   move(): void {
     if (this.disposed) return;
     try {
       const region = this.controller.getProjection().getVisibleRegion();
-      const tiles = mistGrid(region.farLeft, region.nearRight, this.controller.getCameraPosition().zoom, this.view);
+      const camera = this.controller.getCameraPosition();
+      // A rotated screen diagonal can be horizontal, vertical or reversed.
+      // The geographic bounds include all four corners, even across 180°.
+      const bounds = region.bounds;
+      const tiles = camera.bearing ? mistGrid(
+        { latitude: bounds.northeast.latitude, longitude: bounds.southwest.longitude },
+        { latitude: bounds.southwest.latitude, longitude: bounds.northeast.longitude }, camera.zoom, this.view) :
+        mistGrid(region.farLeft, region.nearRight, camera.zoom, this.view);
       if (!tiles.length || tiles === this.view) return;
       this.view = tiles;
       this.schedule();
@@ -143,7 +152,7 @@ export class MistLayer {
 
   private async prepare(tile: IMistTile, revision: number): Promise<ICachedTile | undefined> {
     const offset = this.offsets.get(tile.key);
-    const input = prepareTile(this.blocks(), tile.x, tile.y, tile.zoom, offset?.x ?? 0, offset?.y ?? 0, this.style);
+    const input = prepareTile(this.blocks(), tile.x, tile.y, tile.zoom, offset?.x ?? 0, offset?.y ?? 0, this.style, this.alpha());
     const bounds: ITileBounds = { left: input.left, top: input.top, span: input.span, pad: input.pad };
     let image: string;
     if (!input.origins.length) {

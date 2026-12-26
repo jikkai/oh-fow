@@ -4,6 +4,8 @@ import type { IExploration } from '../core/Exploration';
 import type { IFix, IPoint } from '../core/Fog';
 import type { RingMode } from '../core/LevelProgress';
 import type { Language } from '../core/Localizer';
+import type { IMapLayout } from '../core/MapLayout';
+import type { UnitSystem } from '../core/Measurements';
 import type { IStyle } from '../core/Mist';
 import type { IRoute } from '../core/Route';
 import type { IGuidance } from '../core/RouteGuidance';
@@ -23,9 +25,11 @@ import { lightStatusIcons, readAppearance, usesDarkColors } from '../core/Appear
 import { Drawing } from '../core/Drawing';
 import { Eraser } from '../core/Eraser';
 import { coordinateText } from '../core/Exploration';
-import { areaText, changeText, coverageText, duration, formatLevelPercent, level } from '../core/Fog';
-import { readRingMode, ringHint, ringProgress } from '../core/LevelProgress';
+import { coverageText, duration, formatLevelPercent, level } from '../core/Fog';
+import { milestoneCount, readRingMode, ringHint, ringProgress } from '../core/LevelProgress';
 import { Localizer, readLanguage } from '../core/Localizer';
+import { mapLayout } from '../core/MapLayout';
+import { readUnits } from '../core/Measurements';
 import { numberText, percentText } from '../core/Numbers';
 import { RecordingScreen } from '../core/RecordingScreen';
 import { RouteDraft } from '../core/Route';
@@ -33,6 +37,7 @@ import { satelliteCount, signalStrength } from '../core/Satellites';
 import { shotDate } from '../core/Timeline';
 import { displayable, dockAccuracy, locationSignal, motionReadings } from '../core/Tracking';
 import { Backup } from '../services/Backup';
+import { MilestoneHaptics } from '../services/Haptics';
 import { MapScene } from '../services/MapScene';
 import { Recorder } from '../services/Recorder';
 import { SkyMonitor } from '../services/SkyMonitor';
@@ -64,10 +69,14 @@ struct Index {
   @StorageProp('systemLanguage') @Watch('systemLanguageChanged') systemLanguage: string = '';
   @StorageLink('fowLanguage') @Watch('languageChanged') l10n: Localizer = new Localizer();
   @StorageLink('foreground') @Watch('foregroundChanged') foreground: boolean = true;
-  @StorageLink('statusBarHeight') top: number = 0;
-  @StorageLink('safeLeft') safeLeft: number = 0;
-  @StorageLink('safeRight') safeRight: number = 0;
-  @StorageLink('navigationHeight') @Watch('insetsChanged') bottom: number = 0;
+  @StorageLink('statusBarHeight') @Watch('resize') top: number = 0;
+  @StorageLink('safeLeft') @Watch('resize') safeLeft: number = 0;
+  @StorageLink('safeRight') @Watch('resize') safeRight: number = 0;
+  @StorageLink('navigationHeight') @Watch('resize') bottom: number = 0;
+  private windowWidth: number = 0;
+  private windowHeight: number = 0;
+  @State layout: IMapLayout = mapLayout(0, 0, 0, 0, 0, 0);
+  @State @Watch('pageChanged') page: string = '';
   @StorageLink('darkMode') @Watch('updateColors') darkMode: boolean = false;
   @State appearance: Appearance = '跟随系统';
   @State compact: boolean = false;
@@ -79,6 +88,7 @@ struct Index {
   @State editing: boolean = false;
   private edit?: Eraser | Drawing;
   @State planning: boolean = false;
+  @State insertBefore: number = 0;
   @State mapHeight: number = 640;
   @State routeHeight: number = 0;
   @State guidance?: IGuidance = undefined;
@@ -122,6 +132,8 @@ struct Index {
   @State wifiPaused: boolean = false;
   @State keepScreenOn: boolean = false;
   @State recordHaptics: boolean = true;
+  @State milestoneEnabled: boolean = false;
+  private milestoneHaptics = new MilestoneHaptics();
   @State backgroundActive: boolean = false;
   @State warning: string = '';
   @State running: boolean = false;
@@ -134,7 +146,7 @@ struct Index {
   @State traffic: boolean = false;
   @State transit: boolean = false;
   @State roadNames: boolean = false;
-  @State showPanel: boolean = false;
+  @State @Watch('insetsChanged') showPanel: boolean = false;
   @State panelTitle: MapPanel = '地图与迷雾';
   private panelClosing = false;
   private nextPanel?: MapPanel;
@@ -155,9 +167,15 @@ struct Index {
   private recovered = false;
   @State mapVisible: boolean = true;
   @State mapReady: boolean = false;
+  @State mapGeneration: number = 0;
   private preview = 0;
 
   aboutToAppear(): void {
+    this.paths.setInterception({
+      willShow: (_from: NavDestinationContext | NavBar, to: NavDestinationContext | NavBar) => {
+        this.page = typeof to === 'string' ? '' : to.pathInfo.name;
+      }
+    });
     this.systemLanguageChanged();
     this.load().catch((error: Error) => {
       hilog.error(0, 'Fow', 'Open failed %{public}s', error.message);
@@ -166,7 +184,7 @@ struct Index {
   }
 
   private systemLanguageChanged(): void {
-    if (this.l10n.language === 'system') this.l10n = new Localizer('system', this.systemLanguage);
+    if (this.l10n.language === 'system') this.l10n = new Localizer('system', this.systemLanguage, this.l10n.units.system);
   }
 
   private languageChanged(): void {
@@ -178,10 +196,30 @@ struct Index {
     if (language === this.l10n.language) return;
     try {
       this.store!.save('language', language);
-      this.l10n = new Localizer(language, this.systemLanguage);
+      this.l10n = new Localizer(language, this.systemLanguage, this.l10n.units.system);
     } catch {
       this.toast(this.l10n.t('无法保存语言设置。'));
     }
+  }
+
+  private selectUnits(system: UnitSystem): void {
+    const store = this.store;
+    if (!store || this.l10n.units.system === system) return;
+    try {
+      store.save('units', system);
+    } catch {
+      this.toast(this.l10n.t('无法保存计量单位设置。'));
+      return;
+    }
+    // Map Kit reads the scale unit only at creation. Keep the recorder and
+    // navigation stack alive while replacing the map behind Settings.
+    this.mapReady = false;
+    this.scene?.destroy();
+    this.cameraWarning = false;
+    this.l10n = new Localizer(this.l10n.language, this.systemLanguage, system);
+    this.createScene(store);
+    // A hidden map may skip intermediate frames, including a switch back to the original units.
+    this.mapGeneration++;
   }
 
   private async load(): Promise<void> {
@@ -189,25 +227,18 @@ struct Index {
     this.store = store;
     this.database = store.databaseName;
     this.style = store.style;
-    this.l10n = new Localizer(readLanguage(store.value('language')), this.systemLanguage);
+    this.l10n = new Localizer(readLanguage(store.value('language')), this.systemLanguage, readUnits(store.value('units')));
     const appearance = readAppearance(store.value('appearance'));
     if (appearance !== this.appearance && !this.applyAppearance(appearance)) this.toast(this.l10n.t('无法应用外观设置。'));
     this.showCoverage = store.value('dockMetric') === 'coverage';
     this.ringMode = readRingMode(store.value('levelRing'));
+    this.milestoneEnabled = store.value('milestoneHaptics') === '1';
     this.keepScreenOn = store.value('keepScreenOn') === '1';
     this.recordHaptics = store.value('recordHaptics') !== '0';
     this.satelliteOnly = store.value('satelliteOnly') === '1';
     this.transit = store.value('transit') === '1';
     this.roadNames = store.value('roadNames') === '1';
-    this.scene = new MapScene(this.ctx, store, this.mapPadding(), this.dark(), this.l10n.locale,
-      (message: string) => { this.status = message; }, () => { if (!this.editing && !this.planning) this.fold(!this.compact); },
-      (active: boolean) => { this.following = active; }, () => {
-        this.traffic = this.scene!.traffic;
-        this.mapReady = true;
-        this.mapVisibility();
-      });
-    this.scene.onCameraWarning = (visible: boolean) => { this.cameraWarning = visible; };
-    this.satellite = this.scene.satellite;
+    this.createScene(store);
     this.recorder = this.newRecorder(store);
     this.ready = true;
     this.systemBars(true);
@@ -226,10 +257,33 @@ struct Index {
     }, 1000);
   }
 
+  private createScene(store: Storage): void {
+    this.scene = new MapScene(this.ctx, store, this.mapPadding(), this.dark(), this.l10n.locale,
+      (message: string) => { this.status = message; }, () => {
+        if (this.showPanel) this.showPanel = false;
+        else if (!this.editing && !this.planning && !this.split()) this.fold(!this.compact);
+      },
+      (active: boolean) => { this.following = active; }, () => {
+        this.traffic = this.scene!.traffic;
+        this.mapReady = true;
+        this.mapVisibility();
+      });
+    this.scene.onCameraWarning = (visible: boolean) => { this.cameraWarning = visible; };
+    this.insetsChanged();
+    this.satellite = this.scene.satellite;
+    this.scene.track(this.following);
+  }
+
   private newRecorder(store: Storage): Recorder {
     const recorder = new Recorder(this.ctx, store, (point?: IFix) => {
       if (this.store === store) this.sync(point);
     });
+    this.milestoneHaptics.clear();
+    recorder.onExplored = (area: number, session: ISession, delta: number) => {
+      if (!this.ready || this.recorder !== recorder || !this.milestoneEnabled) return;
+      const count = milestoneCount(this.ringMode, area, session, delta);
+      if (count > 0) this.milestoneHaptics.enqueue(count);
+    };
     this.wifi = recorder.rule;
     return recorder;
   }
@@ -260,6 +314,7 @@ struct Index {
 
   aboutToDisappear(): void {
     this.ready = false;
+    this.milestoneHaptics.clear();
     this.screen.update(this.keepScreenOn, false);
     this.mapReady = false;
     this.preview++;
@@ -274,19 +329,53 @@ struct Index {
     await this.store?.close();
   }
 
+  private resize(): void {
+    const ui = this.getUIContext();
+    const next = mapLayout(this.windowWidth, this.windowHeight, ui.px2vp(this.safeLeft), ui.px2vp(this.safeRight),
+      ui.px2vp(this.top), ui.px2vp(this.bottom));
+    if (next.floating !== this.layout.floating) {
+      this.nextPanel = undefined;
+      this.showPanel = false;
+    }
+    this.layout = next;
+    this.insetsChanged();
+  }
+
+  private split(): boolean {
+    return this.layout.wide && this.page !== '' && this.page !== '探索日历' && !this.planning && !this.editing;
+  }
+
+  private pageChanged(): void {
+    this.insetsChanged();
+    // Leaving a split view does not change the visibility of the map.
+    if (this.layout.wide) this.systemBars(this.page === '');
+  }
+
+  private sideInset(): number {
+    if (!this.layout.wide || (!this.planning && !this.showPanel)) return 0;
+    return this.getUIContext().vp2px(this.layout.dockLeft + this.layout.dockWidth + 16);
+  }
+
   private mapPadding(): number {
-    if (this.planning) return this.routeHeight || this.getUIContext().vp2px(this.guidance ? 131 : 160) + this.bottom;
+    const ui = this.getUIContext();
+    if (this.split() || this.sideInset()) return this.bottom + ui.vp2px(12);
+    if (this.planning) {
+      const offset = ui.vp2px(this.layout.dockBottom);
+      return this.routeHeight ? this.routeHeight + offset : ui.vp2px(this.guidance ? 131 : 160) + this.bottom;
+    }
+    if (this.layout.floating) return this.bottom + ui.vp2px(this.compact && !this.editing ? 88 : 132);
     return this.getUIContext().vp2px(this.compact && !this.editing ? 69 : 113) + this.bottom;
   }
 
   private fold(compact: boolean): void {
+    this.showPanel = false;
     if (compact === this.compact) return;
     this.getUIContext().animateTo({ duration: 210, curve: Curve.EaseOut }, () => { this.compact = compact; });
     this.insetsChanged();
   }
 
   private insetsChanged(): void {
-    this.scene?.insets(this.mapPadding());
+    this.scene?.insets(this.mapPadding(), this.sideInset());
   }
 
   private signalPopupChanged(): void {
@@ -322,6 +411,17 @@ struct Index {
       this.screen.update(enabled, this.foreground, this.recorder);
     } catch {
       this.toast(this.l10n.t('无法保存屏幕常亮设置。'));
+    }
+  }
+
+  private setMilestoneHaptics(enabled: boolean): void {
+    if (!this.store || enabled === this.milestoneEnabled) return;
+    try {
+      this.store.save('milestoneHaptics', enabled ? '1' : '0');
+      this.milestoneEnabled = enabled;
+      if (!enabled) this.milestoneHaptics.clear();
+    } catch {
+      this.toast(this.l10n.t('无法保存里程碑设置。'));
     }
   }
 
@@ -509,7 +609,7 @@ struct Index {
       await recorder.stop();
       if (action === 'endGuidance') this.returnToPlan();
       this.mapVisibility();
-      this.toast(this.l10n.t('已保存，本次新增 {0}', changeText(this.store!.session.gained, this.l10n.locale)));
+      this.toast(this.l10n.t('已保存，本次新增 {0}', this.l10n.units.change(this.store!.session.gained)));
       this.autoBackup();
     } else if (action === 'settings') {
       await recorder.settings();
@@ -597,7 +697,7 @@ struct Index {
 
   private systemBars(onMap: boolean): void {
     const dark = this.dark();
-    const lightText = lightStatusIcons(onMap, this.style.white, dark);
+    const lightText = lightStatusIcons(onMap && !this.split(), this.style.white, dark);
     window.getLastWindow(this.ctx).then((win: window.Window) => win.setWindowSystemBarProperties({
       statusBarColor: '#00000000', statusBarContentColor: lightText ? '#FFFFFF' : '#111820',
       navigationBarColor: '#00000000', navigationBarContentColor: dark ? '#FFFFFF' : '#111820'
@@ -605,6 +705,7 @@ struct Index {
   }
 
   private open(page: string): void {
+    this.showPanel = false;
     this.paths.pushPath({ name: page });
   }
 
@@ -638,6 +739,10 @@ struct Index {
 
   private openPanel(title: MapPanel): void {
     this.dismissDockPopups();
+    if (this.layout.floating && this.showPanel && this.panelTitle === title) {
+      this.showPanel = false;
+      return;
+    }
     // The dock accepts taps before the outgoing native sheet finishes
     // closing. Keep its content stable and present the last request on exit.
     if (this.panelClosing) {
@@ -680,6 +785,7 @@ struct Index {
   private finishRoute(): void {
     this.draft?.clear();
     this.draft = undefined;
+    this.insertBefore = 0;
     this.planning = false;
     this.routeHeight = 0;
     this.insetsChanged();
@@ -805,12 +911,17 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (this.layout.floating && this.showPanel) {
+      this.showPanel = false;
+      return true;
+    }
     if ((this.showSignal || this.showSummary) && !this.paths.size()) {
       this.dismissDockPopups();
       return true;
     }
     if (this.planning && !this.paths.size()) {
-      this.exitRoute();
+      if (this.insertBefore) this.insertBefore = 0;
+      else this.exitRoute();
       return true;
     }
     if (!this.editing) return false;
@@ -826,7 +937,7 @@ struct Index {
       return;
     }
     const rank = level(Math.max(0, this.area - edit.removed)).rank;
-    const effect = edit.blocks.size ? this.l10n.t('将擦除 {0}，保存后为 {1} 级。', changeText(edit.removed, this.l10n.locale), rank) :
+    const effect = edit.blocks.size ? this.l10n.t('将擦除 {0}，保存后为 {1} 级。', this.l10n.units.change(edit.removed), rank) :
       this.l10n.t('将擦除全部已探索区域，等级归零。');
     this.confirm(this.l10n.t('保存擦除结果？'), effect + '\n' + this.l10n.t('保存前会创建本机快照，可在「设置 → 存档与备份」中恢复。'), this.l10n.t('确认擦除'),
       () => this.commitEdit(edit));
@@ -842,15 +953,16 @@ struct Index {
       return;
     }
     this.finishEdit();
-    this.toast(edit instanceof Drawing ? this.l10n.t('已保存，新增 {0}', changeText(edit.added, this.l10n.locale)) :
-      this.l10n.t('已擦除 {0}，可从本机快照恢复', changeText(edit.removed, this.l10n.locale)));
+    this.toast(edit instanceof Drawing ? this.l10n.t('已保存，新增 {0}', this.l10n.units.change(edit.added)) :
+      this.l10n.t('已擦除 {0}，可从本机快照恢复', this.l10n.units.change(edit.removed)));
   }
 
   @Builder
   private sample(label: string, white: boolean, heavy: boolean) {
     Column({ space: 5 }) {
       Stack() {
-        FogSample({ white, heavy, pathWidth: this.style.width, dark: this.dark() })
+        FogSample({ white, heavy, pathWidth: this.style.width, dark: this.dark(),
+          transparency: this.scene!.preferences.transparency })
           .width('100%').height(68).borderRadius(12).clip(true).border({ width: 1, color: '#1A456183' })
       }.padding(2).width('100%')
       .border({ width: 2, radius: 16, color: this.matches(white, heavy) ? $r('app.color.blue') : Color.Transparent })
@@ -963,8 +1075,9 @@ struct Index {
       } else {
         this.layers()
       }
-    }.padding({ top: 10, bottom: this.getUIContext().px2vp(this.bottom) + 12,
-      left: this.getUIContext().px2vp(this.safeLeft) + 18, right: this.getUIContext().px2vp(this.safeRight) + 18 })
+    }.padding({ top: 10, bottom: this.layout.floating ? 16 : this.getUIContext().px2vp(this.bottom) + 12,
+      left: this.layout.floating ? 18 : this.getUIContext().px2vp(this.safeLeft) + 18,
+      right: this.layout.floating ? 18 : this.getUIContext().px2vp(this.safeRight) + 18 })
     .width('100%')
   }
 
@@ -1028,12 +1141,12 @@ struct Index {
   }
 
   @Builder
-  private tab(icon: Resource, title: string, action: () => void, current: boolean = false) {
+  private tab(icon: Resource, title: string, action: () => void, current: () => boolean = () => false) {
     Button({ type: ButtonType.Normal }) {
-      SymbolGlyph(icon).fontSize(22).fontWeight(current ? FontWeight.Bold : FontWeight.Medium)
-        .fontColor([current ? $r('app.color.blue') : $r('app.color.muted')])
+      SymbolGlyph(icon).fontSize(22).fontWeight(current() ? FontWeight.Bold : FontWeight.Medium)
+        .fontColor([current() ? $r('app.color.blue') : $r('app.color.muted')])
     }.layoutWeight(1).height(44).backgroundColor(Color.Transparent).borderRadius(16)
-    .accessibilityText(title).onClick(action)
+    .accessibilityText(title).accessibilitySelected(current()).onClick(action)
   }
 
   private selectMetric(coverage: boolean): void {
@@ -1047,7 +1160,7 @@ struct Index {
   }
 
   private metric(coverage: boolean): string {
-    return coverage ? coverageText(this.area, this.l10n.locale) : areaText(this.area, this.l10n.locale);
+    return coverage ? coverageText(this.area, this.l10n.locale) : this.l10n.units.area(this.area);
   }
 
   @Builder
@@ -1221,7 +1334,7 @@ struct Index {
         formatLevelPercent(level(this.area).percent, this.l10n.locale), this.l10n.t(this.showCoverage ? '覆盖率' : '探索面积'),
         this.metric(this.showCoverage)) + (this.ringMode === '仅等级' ? '' : this.l10n.t('，') + this.ringDescription()))
       .accessibilityDescription(this.l10n.t('查看探索摘要、切换数据库或底栏指标'))
-      .onClick(() => { this.showSignal = false; this.showSummary = !this.showSummary; })
+      .onClick(() => { this.showPanel = false; this.showSignal = false; this.showSummary = !this.showSummary; })
       .bindPopup(this.showSummary, {
         builder: this.summary(), placement: Placement.TopLeft, enableArrow: true, autoCancel: true, mask: false,
         targetSpace: 18, width: 276, radius: 18, popupColor: $r('app.color.surface'),
@@ -1234,7 +1347,7 @@ struct Index {
         Row({ space: 4 }) {
           if (this.running) {
             Column({ space: 2 }) {
-              Text('+' + numberText(this.session.gained, this.l10n.locale, 1) + ' m²').fontColor($r('app.color.blue'))
+              Text('+' + this.l10n.units.smallArea(this.session.gained, 1)).fontColor($r('app.color.blue'))
                 .maxLines(1).minFontSize(9).maxFontSize(12)
               Text(duration(this.elapsed)).fontColor($r('app.color.ink')).fontWeight(FontWeight.Medium)
                 .maxLines(1).minFontSize(10).maxFontSize(15)
@@ -1250,9 +1363,9 @@ struct Index {
           })
         }.layoutWeight(1).height(46).justifyContent(FlexAlign.End).padding({ right: 2 })
         .accessibilityGroup(true).accessibilityText(this.signalDescription() + (this.running ?
-          this.l10n.t('，本次新增 {0} 平方米，记录时长 {1}', numberText(this.session.gained, this.l10n.locale, 1), duration(this.elapsed)) : ''))
+          this.l10n.t('，本次新增 {0}，记录时长 {1}', this.l10n.gained(this.session.gained), duration(this.elapsed)) : ''))
         .accessibilityDescription(this.l10n.t('查看定位精度、卫星信号和后台权限，切换记录模式'))
-        .onClick(() => { this.showSignal = !this.showSignal; })
+        .onClick(() => { this.showPanel = false; this.showSignal = !this.showSignal; })
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph(this.following ? $r('sys.symbol.location_north_up_right_fill') : $r('sys.symbol.location_north_up_right'))
             .fontSize(22).fontColor([$r('app.color.blue')])
@@ -1273,16 +1386,20 @@ struct Index {
       .accessibilityText(this.compact ? this.l10n.t('展开工具栏') : this.l10n.t('收起工具栏')).onClick(() => this.fold(!this.compact))
       this.recordingRow()
       Row() {
-        this.tab($r('sys.symbol.map'), this.l10n.t('地图，收起工具栏'), () => this.fold(true), true)
+        this.tab($r('sys.symbol.map'), this.l10n.t('地图，收起工具栏'), () => this.fold(true), () => !this.showPanel)
         this.tab($r('sys.symbol.histogram'), this.l10n.t('探索与定位'), () => this.openInsights())
-        this.tab($r('sys.symbol.square_stack_3d'), this.l10n.t('地图与迷雾'), () => this.openPanel('地图与迷雾'))
-        this.tab($r('sys.symbol.square_and_pencil'), this.l10n.t('操作'), () => this.openPanel('操作'))
+        this.tab($r('sys.symbol.square_stack_3d'), this.l10n.t('地图与迷雾'), () => this.openPanel('地图与迷雾'),
+          () => this.showPanel && this.panelTitle === '地图与迷雾')
+        this.tab($r('sys.symbol.square_and_pencil'), this.l10n.t('操作'), () => this.openPanel('操作'),
+          () => this.showPanel && this.panelTitle === '操作')
         this.tab($r('sys.symbol.gearshape'), this.l10n.t('设置'), () => this.open('设置'))
       }.width('100%').constraintSize({ maxWidth: 600 }).height(this.compact ? 0 : 44).clip(true)
         .opacity(this.compact ? 0 : 1)
-    }.width('100%').backgroundColor($r('app.color.surface')).borderRadius({ topLeft: 16, topRight: 16 })
-    .padding({ left: this.getUIContext().px2vp(this.safeLeft), right: this.getUIContext().px2vp(this.safeRight),
-      bottom: this.getUIContext().px2vp(this.bottom) + 3 })
+    }.width('100%').backgroundColor($r('app.color.surface'))
+    .borderRadius({ topLeft: 16, topRight: 16, bottomLeft: this.layout.floating ? 16 : 0, bottomRight: this.layout.floating ? 16 : 0 })
+    .padding({ left: this.layout.floating ? 4 : this.getUIContext().px2vp(this.safeLeft),
+      right: this.layout.floating ? 4 : this.getUIContext().px2vp(this.safeRight),
+      bottom: this.layout.floating ? 6 : this.getUIContext().px2vp(this.bottom) + 3 })
     .shadow({ radius: 15, color: '#24112338', offsetY: -1 })
     .parallelGesture(PanGesture({ direction: PanDirection.Vertical, distance: 12 })
       .onActionEnd((event: GestureEvent) => { this.fold(event.offsetY > 0); }))
@@ -1291,16 +1408,19 @@ struct Index {
   @Builder
   private routeDock() {
     Column({ space: 8 }) {
-      RoutePanel({ scene: this.scene!, draft: this.draft!, busy: !!this.vault.busy || this.pending,
-        mapHeight: this.mapHeight, panelHeight: this.routeHeight, guidance: this.guidance,
+      RoutePanel({ scene: this.scene!, draft: this.draft!, insertBefore: $insertBefore, busy: !!this.vault.busy || this.pending,
+        mapHeight: this.mapHeight, panelHeight: this.mapPadding(), panelLeft: this.sideInset(), guidance: this.guidance,
+        floating: this.layout.floating,
         guide: (route: IRoute) => this.guideRoute(route), close: () => this.exitRoute(),
         output: (merge: boolean, data: () => Promise<Uint8Array>) => this.routeOutput(merge, data) })
       if (this.guidance) {
         this.recordingRow()
       }
-    }.width('100%').backgroundColor($r('app.color.surface')).borderRadius({ topLeft: 18, topRight: 18 })
-    .padding({ left: this.getUIContext().px2vp(this.safeLeft), right: this.getUIContext().px2vp(this.safeRight),
-      top: 6, bottom: this.getUIContext().px2vp(this.bottom) + (this.guidance ? 5 : 10) })
+    }.width('100%').backgroundColor($r('app.color.surface'))
+    .borderRadius({ topLeft: 18, topRight: 18, bottomLeft: this.layout.floating ? 18 : 0, bottomRight: this.layout.floating ? 18 : 0 })
+    .padding({ left: this.layout.floating ? 0 : this.getUIContext().px2vp(this.safeLeft),
+      right: this.layout.floating ? 0 : this.getUIContext().px2vp(this.safeRight),
+      top: 6, bottom: (this.layout.floating ? 0 : this.getUIContext().px2vp(this.bottom)) + (this.guidance ? 5 : 10) })
     .shadow({ radius: 15, color: '#24112338', offsetY: -1 })
     .onAreaChange((_: Area, area: Area) => {
       const height = this.getUIContext().vp2px(Number(area.height));
@@ -1313,37 +1433,52 @@ struct Index {
 
   @Builder
   private mapPage() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      MapComponent({ mapOptions: this.scene!.options, mapCallback: this.scene!.ready })
-        .width('100%').height('100%')
+    Stack({ alignContent: Alignment.BottomStart }) {
+      ForEach([this.mapGeneration], (_generation: number) => {
+        MapComponent({ mapOptions: this.scene!.options, mapCallback: this.scene!.ready })
+          .width('100%').height('100%')
+      }, (generation: number) => generation.toString())
       Row().width('100%').height(this.getUIContext().px2vp(this.top) + 18)
         .linearGradient({ direction: GradientDirection.Bottom, colors: [
-          [this.style.white ? '#E6FFFFFF' : '#CB0B1F33', 0], [this.style.white ? '#00FFFFFF' : '#000B1F33', 1]
+          [(this.split() ? !this.dark() : this.style.white) ? '#E6FFFFFF' : '#CB0B1F33', 0],
+          [(this.split() ? !this.dark() : this.style.white) ? '#00FFFFFF' : '#000B1F33', 1]
         ] }).position({ top: 0, left: 0 }).hitTestBehavior(HitTestMode.None)
       // Dismiss a popup on a map tap without also folding the dock or selecting a route point.
       if (this.showSummary || this.showSignal) {
         Row().width('100%').height('100%').hitTestBehavior(HitTestMode.Block)
           .onClick(() => this.dismissDockPopups())
       }
-      if (this.planning) {
-        this.routeDock()
-      } else if (this.editing) {
+      if (this.editing) {
         if (this.edit instanceof Drawing) {
-          DrawingPanel({ edit: this.edit as Drawing, scene: this.scene!, busy: !!this.vault.busy,
+          DrawingPanel({ edit: this.edit as Drawing, scene: this.scene!, busy: !!this.vault.busy, floating: this.layout.floating,
             save: () => this.saveEdit(), cancel: () => this.cancelEdit(), exportTrack: () => this.exportDrawing() })
         } else {
-          EraserPanel({ edit: this.edit as Eraser, scene: this.scene!,
+          EraserPanel({ edit: this.edit as Eraser, scene: this.scene!, floating: this.layout.floating,
             save: () => this.saveEdit(), cancel: () => this.cancelEdit() })
         }
-      } else {
-        this.dock()
+      } else if (!this.split()) {
+        Column({ space: 10 }) {
+          if (this.planning) {
+            this.routeDock()
+          } else {
+            if (this.layout.floating && this.showPanel) {
+              Scroll() {
+                this.panel()
+              }.width('100%').constraintSize({ maxHeight: this.layout.panelHeight })
+              .backgroundColor($r('app.color.surface')).borderRadius(16).clip(true)
+              .shadow({ radius: 15, color: '#24112338', offsetY: 2 })
+            }
+            this.dock()
+          }
+        }.width(this.layout.floating ? this.layout.dockWidth : '100%')
+        .margin({ left: this.layout.dockLeft, bottom: this.layout.dockBottom })
       }
     }.height('100%').width('100%')
     .onAreaChange((_: Area, area: Area) => {
       this.mapHeight = Number(area.height);
       this.scene?.displayChanged();
     })
-    .bindSheet(this.showPanel, this.panel(), {
+    .bindSheet(this.showPanel && !this.layout.floating, this.panel(), {
       preferType: SheetType.BOTTOM, height: SheetSize.FIT_CONTENT, showClose: false, backgroundColor: $r('app.color.surface'),
       onWillDisappear: () => { this.panelClosing = true; this.showPanel = false; },
       onDisappear: () => this.panelClosed()
@@ -1378,6 +1513,7 @@ struct Index {
     if (mode === this.ringMode) return;
     try {
       this.store!.save('levelRing', mode);
+      this.milestoneHaptics.clear();
       this.ringMode = mode;
     } catch { this.toast(this.l10n.t('无法保存进度环样式。')); }
   }
@@ -1393,9 +1529,9 @@ struct Index {
 
   private viewExploration(point?: IPoint): void {
     const margin = this.getUIContext().vp2px(28);
-    this.paths.pop();
+    if (!this.split()) this.paths.pop();
     this.scene!.focusExploration({
-      left: margin + this.safeLeft, right: margin + this.safeRight,
+      left: margin + (this.split() ? 0 : this.safeLeft), right: margin + this.safeRight,
       top: margin + this.top, bottom: margin + this.mapPadding()
     }, point).catch(() => this.toast(this.l10n.t('无法显示探索位置。')));
   }
@@ -1466,7 +1602,7 @@ struct Index {
         LevelRing({ progress: ringProgress(this.area, this.session, this.ringMode), detail: true })
         Column({ space: 4 }) {
           Text('Lv. ' + numberText(level(this.area).rank, this.l10n.locale)).fontSize(26).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
-          Text(this.l10n.t('再探索 {0} 升至 {1} 级', changeText(Math.ceil(level(this.area).remaining), this.l10n.locale), level(this.area).rank + 1))
+          Text(this.l10n.t('再探索 {0} 升至 {1} 级', this.l10n.units.remaining(level(this.area).remaining), level(this.area).rank + 1))
             .maxLines(1).minFontSize(10).maxFontSize(14).fontColor($r('app.color.muted'))
           if (this.ringMode !== '仅等级') {
             Text(this.ringDescription()).maxLines(2).minFontSize(10).maxFontSize(13)
@@ -1484,7 +1620,7 @@ struct Index {
         Row({ space: 16 }) {
           Column({ space: 5 }) {
             Text(this.l10n.t('新增面积')).fontSize(13).fontColor($r('app.color.muted'))
-            Text('+' + changeText(this.session.gained, this.l10n.locale)).maxLines(1).minFontSize(12).maxFontSize(22)
+            Text('+' + this.l10n.units.change(this.session.gained)).maxLines(1).minFontSize(12).maxFontSize(22)
               .fontWeight(FontWeight.Bold).fontColor($r('app.color.blue'))
           }.layoutWeight(1).alignItems(HorizontalAlign.Start).accessibilityGroup(true)
           Column({ space: 5 }) {
@@ -1558,7 +1694,7 @@ struct Index {
   }
 
   private viewGap(point: IFix): void {
-    this.paths.pop();
+    if (!this.split()) this.paths.pop();
     this.scene?.focusGap(point).catch(() => this.toast(this.l10n.t('暂时无法显示断点位置。')));
   }
 
@@ -1574,15 +1710,15 @@ struct Index {
           Text('RTK').fontSize(13).fontColor($r('app.color.muted'))
         }
         Blank()
-        Text(fix() ? '±' + numberText(fix()!.precision, this.l10n.locale) + ' m' : this.l10n.t('未定位')).fontFeature('tnum 1')
+        Text(fix() ? '±' + this.l10n.units.accuracy(fix()!.point.accuracy) : this.l10n.t('未定位')).fontFeature('tnum 1')
           .fontColor(fix() ? $r('app.color.blue') : $r('app.color.muted'))
           .fontWeight(fix() ? FontWeight.Bold : FontWeight.Regular).maxLines(1)
           .minFontSize(12).maxFontSize(fix() ? 20 : 14).flexShrink(1)
       }.width('100%').height(25).accessibilityGroup(true)
       if (fix()) {
-        if (motionReadings(fix()!.point, this.l10n.locale).length) {
+        if (motionReadings(fix()!.point, this.l10n.units).length) {
           Row({ space: 8 }) {
-            ForEach(motionReadings(fix()!.point, this.l10n.locale), (item: IMotionReading) => {
+            ForEach(motionReadings(fix()!.point, this.l10n.units), (item: IMotionReading) => {
               this.reading(() => this.l10n.t(item.label), () => item.value)
             }, (item: IMotionReading) => item.label + item.value)
           }.width('100%')
@@ -1671,7 +1807,7 @@ struct Index {
         if (this.filtered) {
           Row({ space: 8 }) {
             Text(this.l10n.t('最近过滤')).fontColor($r('app.color.muted')).fontSize(13)
-            Text(this.l10n.t(this.filtered)).fontColor($r('app.color.ink')).fontSize(13).layoutWeight(1).textAlign(TextAlign.End)
+            Text(this.l10n.rejection(this.filtered)).fontColor($r('app.color.ink')).fontSize(13).layoutWeight(1).textAlign(TextAlign.End)
           }.width('100%').accessibilityGroup(true)
         }
         if (this.running && this.gaps.length) {
@@ -1740,7 +1876,7 @@ struct Index {
           this.insightOption('定位')
         }.width(196).constraintSize({ maxWidth: 'calc(100% - 128vp)' }).padding(3).borderRadius(21)
         .backgroundColor($r('app.color.separator'))
-      }.height(54).width('100%')
+      }.height(54).width('100%').constraintSize({ maxWidth: 600 })
       Column() {
         if (this.insight === '探索') {
           this.pageContents('探索')
@@ -1755,18 +1891,32 @@ struct Index {
   private destination(name: string) {
     NavDestination() {
       if (name === '探索日历') {
-        ExplorationCalendar({ store: this.store!, paths: this.paths, quick: this.historySelection,
+        ExplorationCalendar({ store: this.store!, paths: this.paths, quick: this.historySelection, wide: this.layout.wide,
           leaveQuick: () => { this.historySelection = undefined; },
           viewing: $comparing, dark: this.dark() })
       } else if (name === '探索与定位') {
         this.insights()
       } else {
-        this.pageContents(name)
+        Column() {
+          if (this.layout.floating) {
+            Row({ space: 12 }) {
+              Button({ type: ButtonType.Circle }) {
+                SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(18).fontColor([$r('app.color.ink')])
+              }.width(40).height(40).backgroundColor($r('app.color.separator')).accessibilityText(this.l10n.t('返回'))
+              .enabled(!this.vault.busy).onClick(() => { this.paths.pop(); })
+              Text(this.l10n.t(name)).fontSize(21).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+            }.height(54).width('100%').constraintSize({ maxWidth: 600 }).padding({ left: 16, right: 16 })
+          }
+          Column() {
+            this.pageContents(name)
+          }.layoutWeight(1).width('100%')
+        }.width('100%').height('100%')
       }
-    }.title(this.l10n.t(name)).hideTitleBar(name === '探索日历' || name === '探索与定位')
+    }.title(this.l10n.t(name)).hideTitleBar(this.layout.floating || name === '探索日历' || name === '探索与定位')
     .padding(name === '探索日历' ? 0 : {
       top: this.getUIContext().px2vp(this.top), bottom: this.getUIContext().px2vp(this.bottom),
-      left: this.getUIContext().px2vp(this.safeLeft), right: this.getUIContext().px2vp(this.safeRight) })
+      left: this.getUIContext().px2vp(this.safeLeft), right: this.split() ? 0 : this.getUIContext().px2vp(this.safeRight) })
     .backgroundColor($r('app.color.canvas'))
     .onShown(() => {
       if (name === '探索与定位') {
@@ -1818,14 +1968,16 @@ struct Index {
           } else if (name === 'Wi-Fi 自动暂停') {
             WifiSettings({ rule: this.wifi, save: (rule: IWifiRule): boolean => this.saveWifi(rule) })
           } else if (name === '地图增强') {
-            MapEnhancements({ scene: this.scene!, dark: this.satellite || this.dark() })
+            MapEnhancements({ scene: this.scene!, style: this.style, dark: this.dark() })
           } else if (name === '设置') {
             SettingsPage({
               appearance: this.appearance, ringMode: this.ringMode,
               rank: level(this.area).rank, activeStartRank: this.session.active ? this.session.startRank : undefined,
               wifi: this.wifi, satelliteOnly: this.satelliteOnly, keepScreenOn: this.keepScreenOn, active: this.running,
               recordHaptics: this.recordHaptics, changeHaptics: (enabled: boolean) => this.setRecordHaptics(enabled),
+              milestoneEnabled: this.milestoneEnabled, changeMilestone: (enabled: boolean) => this.setMilestoneHaptics(enabled),
               navigate: (page: string) => this.open(page),
+              chooseUnits: (system: UnitSystem) => this.selectUnits(system),
               chooseLanguage: (language: Language) => this.selectLanguage(language),
               chooseAppearance: (mode: Appearance) => this.selectAppearance(mode),
               chooseRing: (mode: RingMode) => this.selectRing(mode),
@@ -1873,7 +2025,8 @@ struct Index {
     } else if (this.mapVisible && !this.editing && !this.showPanel && (this.warning || this.status || this.cameraWarning)) {
       Text(this.l10n.t(this.warning || this.status || '暂时无法保存地图视野')).fontSize(14).lineHeight(21).fontColor($r('app.color.warning'))
         .padding(12).backgroundColor($r('app.color.amber')).borderRadius(16)
-        .position({ top: this.getUIContext().px2vp(this.top) + 8, left: this.getUIContext().px2vp(this.safeLeft) + 14,
+        .position({ top: this.getUIContext().px2vp(this.top) + 8,
+          left: this.getUIContext().px2vp(this.safeLeft) + (this.split() ? this.layout.dockWidth : 0) + 14,
           right: this.getUIContext().px2vp(this.safeRight) + 14 })
         .hitTestBehavior(this.warning ? HitTestMode.Default : HitTestMode.None)
         .onClick(() => { if (this.warning) this.openInsights('定位'); })
@@ -1885,7 +2038,10 @@ struct Index {
       if (this.ready) {
         Navigation(this.paths) {
           this.mapPage()
-        }.hideTitleBar(true).hideToolBar(true).mode(NavigationMode.Stack).navDestination(this.destination)
+        }.hideTitleBar(true).hideToolBar(true).navDestination(this.destination)
+        .mode(this.split() ? NavigationMode.Split : NavigationMode.Stack)
+        .navBarPosition(NavBarPosition.End).navBarWidth(this.layout.mapWidth)
+        .navBarWidthRange([this.layout.mapWidth, this.layout.mapWidth]).minContentWidth(360)
         .onNavBarStateChange((visible: boolean) => {
           this.mapVisible = visible;
           this.systemBars(visible);
@@ -1894,5 +2050,10 @@ struct Index {
       }
       this.feedback()
     }.height('100%').width('100%').backgroundColor($r('app.color.canvas'))
+    .onSizeChange((_: SizeOptions, size: SizeOptions) => {
+      this.windowWidth = Number(size.width);
+      this.windowHeight = Number(size.height);
+      this.resize();
+    })
   }
 }

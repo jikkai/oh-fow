@@ -8,6 +8,12 @@ export interface IStyle {
 
 const SIZE = 512;
 
+// The middle step preserves the normal and dense fog presets. Only the
+// uncleared portion changes opacity, independently of gold and history tints.
+export function fogAlpha(heavy: boolean, transparency: number = 2): number {
+  return (heavy ? [248, 236, 224, 164, 100] : [224, 196, 168, 112, 64])[transparency];
+}
+
 // The store adds keys or replaces the entire map. Committed bitmaps are immutable.
 // Bucket by the zoom-9 tile so a country view does not scan the whole archive per tile.
 interface IIndex {
@@ -71,7 +77,7 @@ export function touchesTile(bounds: ITileBounds, x: number, y: number): boolean 
 
 export interface ITile extends ITileBounds {
   white: boolean;
-  heavy: boolean;
+  alpha: number;
   radius: number;
   zoom: number;
   origins: Int32Array;
@@ -86,7 +92,7 @@ export interface ITile extends ITileBounds {
 // Limit worker transfers to the visible blocks and the required level of detail.
 // The storage buffers must stay attached as recording continues on the UI thread.
 export function prepareTile(blocks: Map<number, Uint8Array>, x: number, y: number, zoom: number,
-  shiftX: number, shiftY: number, style: IStyle): ITile {
+  shiftX: number, shiftY: number, style: IStyle, alpha: number = fogAlpha(style.heavy)): ITile {
   const span = WORLD / 2 ** zoom;
   const scale = SIZE / span;
   const left = x * span - shiftX;
@@ -127,7 +133,7 @@ export function prepareTile(blocks: Map<number, Uint8Array>, x: number, y: numbe
   const stride = zoom <= 10 ? 8 : 512;
   const pixels = new Uint8Array(rows.length * stride);
   for (let i = 0; i < rows.length; i++) pixels.set(rows[i], i * stride);
-  return { white: style.white, heavy: style.heavy, left, top, radius, zoom, span, pad,
+  return { white: style.white, alpha, left, top, radius, zoom, span, pad,
     origins: new Int32Array(coords), pixels, recentOrigins: new Int32Array(0), recentPixels: new Uint8Array(0),
     comparing: false, lostOrigins: new Int32Array(0), lostPixels: new Uint8Array(0) };
 }

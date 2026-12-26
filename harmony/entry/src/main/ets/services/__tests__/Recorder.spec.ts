@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { coordinate, WORLD } from '../../core/Fog';
-import { ringProgress } from '../../core/LevelProgress';
+import { milestoneCount, ringProgress } from '../../core/LevelProgress';
 import { locationSignal } from '../../core/Tracking';
 
 const location = new EventEmitter();
@@ -130,7 +130,7 @@ test('coordinates and motion follow the provider when preview switches between n
   location.emit('locationChange', { ...point, sourceType: platform.geoLocationManager.LocationSourceType.NETWORK });
   assert.equal(recorder.lastPoint.source, '网络');
   const networkFix = locationSignal(recorder.lastPoint, now, 'preview', recorder.satelliteOnly);
-  assert.equal(networkFix.network?.precision, 14);
+  assert.equal(networkFix.network?.point.accuracy, 14);
   assert.equal(networkFix.network?.point.longitude, point.longitude);
   assert.equal(networkFix.network?.point.speed, 0);
   assert.equal(networkFix.satellite, undefined);
@@ -138,7 +138,7 @@ test('coordinates and motion follow the provider when preview switches between n
     sourceType: platform.geoLocationManager.LocationSourceType.GNSS });
   assert.equal(recorder.lastPoint.source, '卫星');
   const satelliteFix = locationSignal(recorder.lastPoint, now + 1, 'preview', recorder.satelliteOnly);
-  assert.equal(satelliteFix.satellite?.precision, 5);
+  assert.equal(satelliteFix.satellite?.point.accuracy, 5);
   assert.equal(satelliteFix.satellite?.point.longitude, 45);
   assert.equal(satelliteFix.satellite?.point.course, 86);
   assert.equal(satelliteFix.satellite?.point.altitude, 13);
@@ -146,7 +146,7 @@ test('coordinates and motion follow the provider when preview switches between n
   location.emit('locationChange', { ...point, timeStamp: now + 2 });
   assert.equal(recorder.lastPoint.source, undefined);
   const unknown = locationSignal(recorder.lastPoint, now + 2, 'preview', recorder.satelliteOnly);
-  assert.equal(unknown.other?.precision, 14);
+  assert.equal(unknown.other?.point.accuracy, 14);
   assert.equal(unknown.satellite, undefined);
   assert.equal(unknown.network, undefined);
 });
@@ -158,7 +158,7 @@ test('the map gets live accuracy across recording transitions without duplicate 
   t.after(() => recorder.release());
   recorder.watchMap(true);
   fix(0, now);
-  assert.equal(locationSignal(recorder.lastPoint, now, 'preview', recorder.satelliteOnly).other?.precision, 4);
+  assert.equal(locationSignal(recorder.lastPoint, now, 'preview', recorder.satelliteOnly).other?.point.accuracy, 4);
   assert.equal(store.area, 0);
 
   await recorder.start();
@@ -174,7 +174,7 @@ test('the map gets live accuracy across recording transitions without duplicate 
   now += 20000;
   fix(31, now);
   assert.equal(recorder.lastPoint.time, now);
-  assert.equal(locationSignal(recorder.lastPoint, now, 'preview', recorder.satelliteOnly).other?.precision, 4);
+  assert.equal(locationSignal(recorder.lastPoint, now, 'preview', recorder.satelliteOnly).other?.point.accuracy, 4);
   assert.equal(store.area, recorded);
   recorder.watchMap(false);
   assert.equal(location.listenerCount('locationChange'), 0);
@@ -304,6 +304,33 @@ test('changing mode during recording preserves the session, updates filtering an
   assert.equal(location.listenerCount('locationChange'), 1);
   await recorder.stop();
   assert.equal(setup(settings).recorder.mode, '高速');
+});
+
+test('only committed exploration earns feedback, with no duplicate on resume or after crossing old cells', async t => {
+  let now = 100000;
+  t.mock.method(Date, 'now', () => now);
+  const { recorder, store } = setup();
+  t.after(() => recorder.release());
+  const events: number[] = [];
+  recorder.onExplored = (area: number, session: IStoredSession, delta: number) => {
+    assert.equal(store.area, area + delta);
+    events.push(milestoneCount('仅等级', area, session, delta));
+  };
+  store.area = 15990;
+  await recorder.start();
+  fix(0, now);
+  assert.deepEqual(events, [1]);
+  await recorder.release();
+  await recorder.start();
+  fix(0, now += 1000);
+  assert.deepEqual(events, [1]);
+  await recorder.stop();
+  store.area = 35999;
+  await recorder.start();
+  t.mock.method(store, 'persist', () => { throw new Error('disk full'); });
+  fix(20, now += 1000);
+  assert.ok(recorder.error);
+  assert.deepEqual(events, [1]);
 });
 
 test('dot scale survives a level up, an interruption and a restart, then updates on the next outing', async t => {

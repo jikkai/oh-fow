@@ -4,9 +4,7 @@ import type { ChangeFilter, IComparison, MapPhase } from '../core/Comparison';
 import type { ICalendarDay, IHistorySelection, IInterval } from '../core/Timeline';
 import type { Storage } from '../services/Storage';
 import { MapComponent } from '@kit.MapKit';
-import { changeText } from '../core/Fog';
 import { Localizer } from '../core/Localizer';
-import { numberText } from '../core/Numbers';
 import { calendarDate, monthOf, monthTitle, shotDate, shotTime, snapshotInfo, Timeline } from '../core/Timeline';
 import { Backup } from '../services/Backup';
 import { MapScene } from '../services/MapScene';
@@ -35,6 +33,7 @@ export struct ExplorationCalendar {
   @State picking: boolean = false;
   @State choices: number[] = [];
   @State pageHeight: number = 640;
+  @Prop wide: boolean = false;
   @State busy: string = '';
   @State error: string = '';
   @State phase: MapPhase = '差异';
@@ -472,7 +471,9 @@ export struct ExplorationCalendar {
   @Builder
   private period() {
     Column() {
-      Divider().color($r('app.color.separator'))
+      if (!this.wide) {
+        Divider().color($r('app.color.separator'))
+      }
       Row() {
         Text(this.editing ? this.l10n.t(this.editing === '基准' ? '选择基准快照' : '选择对照快照') : this.l10n.t('对比区间')).fontWeight(FontWeight.Medium)
           .fontSize(16).fontColor($r('app.color.ink'))
@@ -516,8 +517,19 @@ export struct ExplorationCalendar {
       Scroll() {
         Column() {
           if (this.days.length) {
-            this.monthGrid()
-            this.period()
+            if (this.wide) {
+              Row({ space: 24 }) {
+                Column() {
+                  this.monthGrid()
+                }.layoutWeight(1)
+                Column() {
+                  this.period()
+                }.width('42%')
+              }.width('100%').alignItems(VerticalAlign.Top)
+            } else {
+              this.monthGrid()
+              this.period()
+            }
           } else if (this.error) {
             Text(this.error).fontSize(15).fontColor($r('app.color.muted')).textAlign(TextAlign.Center)
               .padding({ top: 60, bottom: 20, left: 12, right: 12 })
@@ -530,13 +542,15 @@ export struct ExplorationCalendar {
               }
             }
           }
-        }.width('100%').constraintSize({ maxWidth: 540 }).padding({ top: 4, left: 12, right: 12 }).enabled(!this.busy)
+        }.width('100%').constraintSize({ maxWidth: this.wide && this.days.length ? 960 : 540 })
+        .padding({ top: 4, left: 12, right: 12 }).enabled(!this.busy)
       }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
     }.width('100%').height('100%').padding({ top: this.getUIContext().px2vp(this.top),
       bottom: this.getUIContext().px2vp(this.bottom), left: this.getUIContext().px2vp(this.left),
       right: this.getUIContext().px2vp(this.right) }).backgroundColor($r('app.color.surface'))
     .onAreaChange((_: Area, area: Area) => { this.pageHeight = Number(area.height); })
     .bindSheet($$this.picking, this.picker(), {
+      width: this.wide ? 480 : '100%',
       preferType: SheetType.BOTTOM, height: SheetSize.FIT_CONTENT, showClose: false, backgroundColor: $r('app.color.surface')
     })
   }
@@ -588,8 +602,7 @@ export struct ExplorationCalendar {
 
   private metricValue(kind: ChangeFilter): string {
     const n = kind === '新增' ? this.added : kind === '减少' ? -this.removed : this.added - this.removed;
-    if (Math.abs(n) < 0.001) return '0 m²';
-    return (n > 0 ? '+' : '−') + (Math.abs(n) < 1 ? numberText(Math.abs(n), this.l10n.locale, 2) + ' m²' : changeText(Math.abs(n), this.l10n.locale));
+    return this.l10n.units.difference(n);
   }
 
   private color(kind: ChangeFilter): ResourceColor {

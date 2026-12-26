@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "location_reason", "value": "지도에 현재 위치를 표시하고 기록 중에 지나간 곳의 안개를 걷어 냅니다." },
+    { "name": "background_reason", "value": "기록 중 화면을 잠그거나 다른 앱으로 전환해도 안개를 계속 걷어 냅니다." }
+  ]
+}

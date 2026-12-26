@@ -2,12 +2,40 @@ import type { IPoint } from '../Fog';
 import type { IRoute, RouteProvider } from '../Route';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { RouteDraft, routeSegments, toWgs84 } from '../Route';
+import { coordinate, reveal, WORLD } from '../Fog';
+import { routeCoverage, RouteDraft, routeSegments, toWgs84 } from '../Route';
 
 const start = { latitude: 20, longitude: 10 };
 const via = { latitude: 20.001, longitude: 10.004 };
 const end = { latitude: 20.004, longitude: 10.006 };
 const leg = (from: IPoint, to: IPoint): IRoute => ({ segments: [[from, to]], meters: 600, seconds: 300 });
+
+test('a route crosses known cells between sparse vertices without moving its map geometry or revealing new cells', () => {
+  const x = WORLD / 2;
+  const blocks = new Map<number, Uint8Array>();
+  reveal(new Map(), blocks, { x: x + 66, y: x }, { x: x + 62, y: x });
+  const snapshot = structuredClone(blocks);
+  const wgs = [coordinate(x + 60, x), coordinate(x + 69, x)];
+  const line = [start, via];
+  const part = routeCoverage(line, wgs, blocks);
+  assert.deepEqual(part.unexplored, [true, false, true]);
+  assert.equal(part.points[0], start);
+  assert.equal(part.points.at(-1), via);
+  assert.ok(part.points[1].longitude > start.longitude && part.points[1].longitude < part.points[2].longitude);
+  assert.ok(part.points[2].longitude < via.longitude);
+  assert.deepEqual(blocks, snapshot);
+});
+
+test('coverage follows the short arc at the date line and keeps bends in a single-color line', () => {
+  const y = WORLD / 2;
+  const blocks = new Map<number, Uint8Array>();
+  const line = [coordinate(WORLD - 3, y), coordinate(1, y), coordinate(1, y + 2)];
+  reveal(new Map(), blocks, { x: 1, y }, { x: WORLD - 1, y });
+  const part = routeCoverage(line, line, blocks);
+  assert.deepEqual(part.unexplored, [true, false, false, true]);
+  assert.ok(part.points.every(point => Math.abs(point.longitude) > 179));
+  assert.deepEqual(routeCoverage(line, line, new Map()), { points: line, unexplored: [true, true] });
+});
 
 test('adding and undoing stops retains earlier road geometry and never counts a leg twice', async () => {
   const draft = new RouteDraft();
@@ -31,6 +59,72 @@ test('adding and undoing stops retains earlier road geometry and never counts a 
   assert.deepEqual(requests, ['步行', '步行', '驾车']);
   draft.clear();
   assert.equal(await draft.plan(provider), undefined);
+});
+
+test('inserting a waypoint splits only the chosen leg and undo restores its geometry in edit order', async () => {
+  const draft = new RouteDraft();
+  const last = { latitude: 20.006, longitude: 10.007 };
+  const first = { latitude: 20.0005, longitude: 10.002 };
+  const requests: IPoint[][] = [];
+  const provider: RouteProvider = async (_, from, to) => {
+    requests.push([from, to]);
+    return leg(from, to);
+  };
+  draft.add(start);
+  draft.add(end);
+  draft.add(last);
+  const initial = await draft.plan(provider);
+  draft.exported = true;
+  draft.add(via, 1);
+  assert.equal(draft.exported, false);
+  const split = await draft.plan(provider);
+  assert.deepEqual(split, { segments: [[start, via, end, last]], meters: 1800, seconds: 900 });
+  assert.deepEqual(requests, [[start, end], [end, last], [start, via], [via, end]]);
+  draft.add(first, 1);
+  draft.add(start);
+  draft.undo();
+  assert.deepEqual(draft.points, [start, first, via, end, last]);
+  draft.undo();
+  assert.deepEqual(await draft.plan(provider), split);
+  draft.undo();
+  assert.deepEqual(await draft.plan(provider), initial);
+  assert.equal(requests.length, 4);
+});
+
+test('an invalid insertion leaves the route, export status and undo history intact', () => {
+  const draft = new RouteDraft();
+  draft.add(start);
+  draft.add(end);
+  draft.exported = true;
+  assert.throws(() => draft.add(start, 1), /太近/);
+  assert.throws(() => draft.add({ ...end, latitude: end.latitude + 0.000001 }, 1), /太近/);
+  assert.throws(() => draft.add(via, 2));
+  assert.throws(() => draft.add(via, 0));
+  assert.deepEqual(draft.points, [start, end]);
+  assert.equal(draft.exported, true);
+  draft.undo();
+  assert.deepEqual(draft.points, [start]);
+});
+
+test('a late direct route cannot replace an insertion and undo never revives another travel mode', async () => {
+  const draft = new RouteDraft();
+  draft.add(start);
+  draft.add(end);
+  const old = draft.plan(async () => leg(start, end));
+  draft.add(via, 1);
+  const active = draft.plan(async (_, from, to) => leg(from, to));
+  assert.equal(await old, undefined);
+  assert.deepEqual((await active)?.segments, [[start, via, end]]);
+  draft.add({ latitude: 20.002, longitude: 10.005 }, 2);
+  draft.select('骑行');
+  draft.undo();
+  const route = await draft.plan(async (_, from, to) => ({ ...leg(from, to), seconds: 90 }));
+  assert.equal(route?.seconds, 180);
+  draft.clear();
+  draft.add(start);
+  draft.add(end);
+  draft.undo();
+  assert.deepEqual(draft.points, [start]);
 });
 
 test('an unavailable route keeps the stops for retry with a different travel mode', async () => {

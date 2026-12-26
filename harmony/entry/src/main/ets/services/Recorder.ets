@@ -65,6 +65,7 @@ export class Recorder implements IRecordingState {
   gaps: IGap[] = [];
   acceptedPoint?: IFix;
   satelliteOnly: boolean;
+  onExplored: (area: number, session: ISession, delta: number) => void = () => {};
   error = '';
 
   constructor(context: common.UIAbilityContext, store: Storage, changed: (point?: IFix) => void) {
@@ -281,15 +282,18 @@ export class Recorder implements IRecordingState {
     this.lastGood = now;
     this.lastPoint = point;
     if (delta.changed.size || now - this.anchor >= 15000) {
+      const previousArea = this.store.area;
+      const previousSession = this.store.session;
       try {
         const session = this.sessionAt(now, true);
         session.gained += delta.area;
-        this.store.persist(session, delta.changed, this.store.area + delta.area);
+        this.store.persist(session, delta.changed, previousArea + delta.area);
         this.anchor = now;
       } catch {
         this.interrupt('无法保存本机进度，请检查存储空间。', false);
         return;
       }
+      if (delta.area > 0) this.onExplored(previousArea, previousSession, delta.area);
     }
     this.changed(point);
   };

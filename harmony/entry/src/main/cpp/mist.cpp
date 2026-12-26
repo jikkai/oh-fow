@@ -33,7 +33,7 @@ void chunk(Bytes &out, const char *name, const Bytes &payload)
 
 // Store coverage, never accumulated opacity. A clearing visited several times
 // or painted by overlapping strokes has the same transparency at every zoom.
-Bytes png(const Bytes &mask, bool white, bool heavy, int size, int tintOpacity = 0, bool comparing = false)
+Bytes png(const Bytes &mask, bool white, int fogAlpha, int size, int tintOpacity = 0, bool comparing = false)
 {
     Bytes compressed(compressBound(mask.size()));
     uLongf length = compressed.size();
@@ -50,7 +50,7 @@ Bytes png(const Bytes &mask, bool white, bool heavy, int size, int tintOpacity =
         palette.push_back(white ? 255 : 9);
         palette.push_back(white ? 255 : 24);
         palette.push_back(white ? 255 : 44);
-        alpha.push_back(((heavy ? 224 : 168) * (63 - i) + 31) / 63);
+        alpha.push_back((fogAlpha * (63 - i) + 31) / 63);
     }
     auto addTint = [&](int red, int green, int blue, int strength) {
         // The two contributions occupy disjoint fractions of a pixel. Keep the
@@ -271,7 +271,8 @@ napi_value render(napi_env env, napi_callback_info info)
     };
     double left, top, radius;
     int32_t zoom;
-    bool white, heavy, comparing;
+    int32_t fogAlpha;
+    bool white, comparing;
     if (napi_get_value_double(env, prop("left"), &left) != napi_ok || !std::isfinite(left) ||
         napi_get_value_double(env, prop("top"), &top) != napi_ok || !std::isfinite(top) ||
         std::abs(left) > 8388608 || std::abs(top) > 8388608 ||
@@ -279,7 +280,7 @@ napi_value render(napi_env env, napi_callback_info info)
         napi_get_value_double(env, prop("radius"), &radius) != napi_ok || !(radius >= 0.5 && radius <= 80) ||
         napi_get_value_bool(env, prop("comparing"), &comparing) != napi_ok ||
         napi_get_value_bool(env, prop("white"), &white) != napi_ok ||
-        napi_get_value_bool(env, prop("heavy"), &heavy) != napi_ok) return fail("Invalid tile geometry");
+        napi_get_value_int32(env, prop("alpha"), &fogAlpha) != napi_ok || fogAlpha < 1 || fogAlpha > 255) return fail("Invalid tile geometry");
     // Both views are dedicated transfers. Read byte lengths from the backing
     // buffers so the size check is identical in the device and host runtimes.
     auto buffer = [&](const char *name, napi_typedarray_type type, void **data, size_t *length) {
@@ -316,7 +317,7 @@ napi_value render(napi_env env, napi_callback_info info)
     Bytes encoded;
     if (!count) {
         // A uniform mask needs just one texel, even when it covers a full map tile.
-        encoded = png({0, 0}, white, heavy, 1);
+        encoded = png({0, 0}, white, fogAlpha, 1);
     } else {
         Raster raster(left, top, zoom, radius);
         auto draw = [stride](Raster &target, void *positions, void *bits, size_t size) {
@@ -339,7 +340,7 @@ napi_value render(napi_env env, napi_callback_info info)
             if (!draw(lost, lostOrigins, lostPixels, lostBytes)) return fail("Invalid loss block");
             raster.highlight(lost, true);
         }
-        encoded = png(mask, white, heavy, Size, recentBytes ? (zoom < 15 ? 195 : 128) : 0, comparing);
+        encoded = png(mask, white, fogAlpha, Size, recentBytes ? (zoom < 15 ? 195 : 128) : 0, comparing);
     }
     napi_value result;
     void *data;

@@ -1,5 +1,30 @@
 export type Appearance = '跟随系统' | '浅色' | '深色';
 
+export type MapSwitch = 'fadeFog' | 'unexplored' | 'recent' | 'scale' | 'buildings' | 'water' | 'parks' |
+  'boundaries' | 'satelliteRoads' | 'courseUp' | 'speedZoom';
+export type AccuracyRing = 'always' | 'poor' | 'never';
+export type MapTextSize = 'small' | 'standard' | 'large';
+
+export interface IMapPreferences {
+  enabled: MapSwitch[];
+  accuracy: AccuracyRing;
+  textSize: MapTextSize;
+  transparency: number;
+}
+
+export function mapPreferences(saved?: IMapPreferences): IMapPreferences {
+  return {
+    enabled: saved && Array.isArray(saved.enabled) ? saved.enabled.slice() :
+      ['fadeFog', 'unexplored', 'recent', 'scale', 'water', 'boundaries', 'satelliteRoads'],
+    accuracy: saved?.accuracy === 'always' || saved?.accuracy === 'never' ? saved.accuracy : 'poor',
+    textSize: saved?.textSize === 'small' || saved?.textSize === 'large' ? saved.textSize : 'standard',
+    transparency: saved && Number.isInteger(saved.transparency) && saved.transparency >= 0 && saved.transparency <= 4 ?
+      saved.transparency : 2
+  };
+}
+
+export const POOR_ACCURACY = 20;
+
 export type MapLine = 'road.highway' | 'road.national' | 'road.province' | 'transit';
 
 export interface IMapLineStyle {

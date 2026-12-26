@@ -1,6 +1,6 @@
 import type { common } from '@kit.AbilityKit';
 import type { BusinessError } from '@kit.BasicServicesKit';
-import type { MapLine } from '../core/Appearance';
+import type { IMapPreferences, MapLine } from '../core/Appearance';
 import type { Bitmap, ChangeFilter, IComparison, MapPhase } from '../core/Comparison';
 import type { Drawing } from '../core/Drawing';
 import type { Eraser, IGrid } from '../core/Eraser';
@@ -13,11 +13,12 @@ import { display } from '@kit.ArkUI';
 import { sensor } from '@kit.SensorServiceKit';
 import { map, mapCommon } from '@kit.MapKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { mapLineStyles } from '../core/Appearance';
+import { mapLineStyles, mapPreferences, POOR_ACCURACY } from '../core/Appearance';
 import { bearing } from '../core/Bearing';
 import { blockView, changeView } from '../core/Comparison';
 import { coordinate, distance, origin, project, WORLD } from '../core/Fog';
-import { followZoom } from '../core/Tracking';
+import { fogAlpha } from '../core/Mist';
+import { FollowCamera, followZoom } from '../core/Tracking';
 import { MistLayer } from './MistLayer';
 import { mapToWgs84, RouteLayer } from './RouteLayer';
 
@@ -35,8 +36,7 @@ interface IMapRule {
 
 const CAMERA_RETRIES = [1000, 3000, 10000];
 
-// Rotation and tilt are disabled. Copy only the coordinates and zoom, never
-// serialize the SDK object or retain a mutable reference across idle events.
+// Travel direction is transient. Reopen the saved view facing north.
 function cameraView(camera: mapCommon.CameraPosition): mapCommon.CameraPosition {
   const latitude = camera?.target?.latitude;
   const longitude = camera?.target?.longitude;
@@ -54,7 +54,7 @@ function logCameraFailure(stage: string, error: BusinessError): void {
 }
 
 function mapLanguage(locale: Locale): string {
-  if (locale === 'de') return 'de';
+  if (locale === 'de' || locale === 'ja' || locale === 'ko') return locale;
   if (locale === 'en') return 'en-Latn-US';
   return locale === 'zh-TW' ? 'zh-Hant' : 'zh-Hans';
 }
@@ -69,6 +69,8 @@ export class MapScene {
   private fog?: MistLayer;
   options: mapCommon.MapOptions;
   private follow = false;
+  private followCamera = new FollowCamera();
+  private northOnIdle = false;
   private edit?: Eraser | Drawing;
   private anchor?: map.Marker;
   private anchorSerial = 0;
@@ -89,6 +91,8 @@ export class MapScene {
   private rotation = 0;
   private loaded: () => void;
   private radius?: map.MapCircle;
+  private accuracy = 0;
+  private settings: IMapPreferences = mapPreferences();
   private update: (status: string) => void;
   private revision = -1;
   private highlights?: Map<number, Uint8Array>;
@@ -108,18 +112,27 @@ export class MapScene {
     this.toggle = toggle;
     this.onFollow = onFollow;
     this.store = store;
+    const saved = store.value('mapPreferences');
+    if (saved) {
+      try { this.settings = mapPreferences(JSON.parse(saved) as IMapPreferences); }
+      catch { hilog.warn(0, 'Fow', 'Unreadable map preferences'); }
+    }
     this.comparison = comparison;
     this.context = context;
-    this.update = update;
+    this.update = (message: string) => {
+      if (!this.closed) update(message);
+    };
     const view = comparison ? changeView(comparison, '全部') : undefined;
     this.options = {
       language: mapLanguage(locale),
-      mapType: store.value('satellite') === '1' ? mapCommon.MapType.HYBRID : mapCommon.MapType.STANDARD,
+      scaleUnit: store.value('units') === 'imperial' ? mapCommon.ScaleUnit.IMPERIAL_UNIT : mapCommon.ScaleUnit.METRIC_UNIT,
+      mapType: store.value('satellite') === '1' ? this.satelliteType(this.settings) : mapCommon.MapType.STANDARD,
       dayNightMode: dark ? mapCommon.DayNightMode.NIGHT : mapCommon.DayNightMode.DAY,
       position: view ? { target: view.target, zoom: view.zoom } : this.initialCamera(),
       scrollGesturesEnabled: true, zoomGesturesEnabled: true,
       zoomControlsEnabled: false, tiltGesturesEnabled: false, rotateGesturesEnabled: false,
-      myLocationControlsEnabled: false, scaleControlsEnabled: !comparison, compassControlsEnabled: false,
+      myLocationControlsEnabled: false, scaleControlsEnabled: !comparison && this.settings.enabled.includes('scale'),
+      compassControlsEnabled: false,
       maxZoom: 19, sphereEnabled: false, padding: { bottom }, logoScale: 0.8
     };
     this.timeout = setTimeout(() => this.reportLoadIssue('底图加载较慢，请检查网络。本机记录仍可使用。'), 15000);
@@ -205,11 +218,12 @@ export class MapScene {
     this.cameraSaved();
   }
 
-  insets(bottom: number): void {
-    this.options.padding = { bottom };
-    this.controller?.setPadding({ bottom });
+  insets(bottom: number, left: number): void {
+    if (this.options.padding?.bottom === bottom && (this.options.padding.left ?? 0) === left) return;
+    this.options.padding = { bottom, left };
+    this.controller?.setPadding({ bottom, left });
     this.fog?.move();
-    this.controller?.setLogoPadding({ left: 40, bottom });
+    this.controller?.setLogoPadding({ left: left + 40, bottom });
   }
 
   ready = (err: BusinessError, controller: map.MapComponentController): void => {
@@ -220,8 +234,7 @@ export class MapScene {
       return;
     }
     this.controller = controller;
-    controller.setLogoPadding({ left: 40, bottom: this.options.padding!.bottom });
-    controller.setBuildingEnabled(false);
+    controller.setLogoPadding({ left: (this.options.padding!.left ?? 0) + 40, bottom: this.options.padding!.bottom });
     this.restoreLayers();
     const events = controller.getEventManager();
     // Hybrid tiles can replace the initial label style when the first frame loads.
@@ -238,13 +251,17 @@ export class MapScene {
       if (this.comparison) this.fitChanges();
     });
     events.on('mapClick', (point: mapCommon.LatLng) => {
+      if (this.controller !== controller) return;
       if (this.route) this.route.tap(point);
       else this.toggle();
     });
     events.on('cameraMoveStart', (reason: number) => {
+      if (this.controller !== controller) return;
       this.moving = true;
       if (reason === 1 || reason === 2) {
         this.framing++;
+        // Do not cancel the user's pan by moving the camera during the gesture.
+        if (this.follow && this.settings.enabled.includes('courseUp')) this.northOnIdle = true;
         this.track(false);
       }
     });
@@ -256,14 +273,70 @@ export class MapScene {
     events.on('cameraIdle', () => {
       this.fog?.move();
       this.moving = false;
-      if (this.controller === controller) this.queueCamera();
+      if (this.controller !== controller) return;
+      if (this.northOnIdle) this.faceNorth();
+      this.queueCamera();
     });
     this.resetFog();
     this.loaded();
   };
 
   get satellite(): boolean {
-    return this.options.mapType === mapCommon.MapType.HYBRID;
+    return this.options.mapType === mapCommon.MapType.HYBRID || this.options.mapType === mapCommon.MapType.SATELLITE;
+  }
+
+  private satelliteType(settings: IMapPreferences): mapCommon.MapType {
+    return settings.enabled.includes('satelliteRoads') ? mapCommon.MapType.HYBRID : mapCommon.MapType.SATELLITE;
+  }
+
+  get preferences(): IMapPreferences {
+    return mapPreferences(this.settings);
+  }
+
+  setPreferences(value: IMapPreferences): void {
+    const next = mapPreferences(value);
+    const old = this.settings;
+    const before = old.enabled;
+    const after = next.enabled;
+    const previousType = this.options.mapType!;
+    const type = this.satellite ? this.satelliteType(next) : previousType;
+    const scale = !this.comparison && after.includes('scale');
+    const buildings = after.includes('buildings');
+    const buildingChanged = buildings !== before.includes('buildings');
+    const controller = this.controller;
+    try {
+      if (controller && type !== previousType) {
+        controller.setMapType(type);
+        if (controller.getMapType() !== type) throw new Error('底图不可用。');
+      }
+      if (scale !== this.options.scaleControlsEnabled) controller?.setScaleControlsEnabled(scale);
+      if (buildingChanged) controller?.setBuildingEnabled(buildings);
+      this.store.save('mapPreferences', JSON.stringify(next));
+    } catch (error) {
+      if (type !== previousType) {
+        controller?.setMapType(previousType);
+        this.restoreLayers();
+      }
+      if (scale !== this.options.scaleControlsEnabled) controller?.setScaleControlsEnabled(!scale);
+      if (buildingChanged) controller?.setBuildingEnabled(!buildings);
+      throw error as Error;
+    }
+    this.settings = next;
+    if (before.includes('courseUp') !== after.includes('courseUp') ||
+      before.includes('speedZoom') !== after.includes('speedZoom')) {
+      this.followCamera = new FollowCamera();
+      if (before.includes('courseUp') && !after.includes('courseUp')) this.faceNorth();
+    }
+    this.options.scaleControlsEnabled = scale;
+    this.options.mapType = type;
+    if (type !== previousType) this.restoreLayers();
+    else if (old.textSize !== next.textSize || buildingChanged || before.includes('water') !== after.includes('water') ||
+      before.includes('parks') !== after.includes('parks') || before.includes('boundaries') !== after.includes('boundaries')) {
+      this.setDetails();
+    }
+    if (old.accuracy !== next.accuracy) this.radius?.setVisible(this.showAccuracy());
+    if (old.transparency !== next.transparency || before.includes('recent') !== after.includes('recent') ||
+      (this.route && before.includes('fadeFog') !== after.includes('fadeFog'))) this.invalidate([]);
   }
 
   setLanguage(locale: Locale): void {
@@ -289,7 +362,7 @@ export class MapScene {
     if (!controller) throw new Error('地图尚未就绪。');
     if (this.satellite === enabled) return;
     const previous = controller.getMapType();
-    const next = enabled ? mapCommon.MapType.HYBRID : mapCommon.MapType.STANDARD;
+    const next = enabled ? this.satelliteType(this.settings) : mapCommon.MapType.STANDARD;
     // Change only the base tiles. Keep the camera, fog overlay and location markers attached.
     try {
       controller.setMapType(next);
@@ -324,6 +397,7 @@ export class MapScene {
   }
 
   private restoreLayers(): void {
+    this.controller?.setBuildingEnabled(this.settings.enabled.includes('buildings'));
     if (!this.satellite && this.controller) {
       try {
         const mode = this.options.dayNightMode!;
@@ -357,15 +431,28 @@ export class MapScene {
   }
 
   setDetails(): void {
+    if (this.options.mapType === mapCommon.MapType.SATELLITE) return;
+    const features = this.settings.enabled;
     const roads = this.store.value('roadNames') === '1';
     const transit = this.store.value('transit') === '1';
     const night = this.options.dayNightMode === mapCommon.DayNightMode.NIGHT;
     const native = this.nativeLines;
     const rules: IMapRule[] = [
       { mapFeature: 'poi', visibility: false },
+      { mapFeature: 'administrative', options: 'geometry.fill', visibility: features.includes('boundaries') },
+      { mapFeature: 'administrative', options: 'geometry.stroke', visibility: features.includes('boundaries') },
       { mapFeature: 'road', options: 'labels.text.fill', visibility: roads },
       { mapFeature: 'transit', visibility: transit }
     ];
+    if (this.settings.textSize !== 'standard') {
+      const weight = this.settings.textSize === 'small' ? 10 : 16;
+      const labels = ['administrative', 'water'];
+      if (roads) labels.push('road');
+      if (transit) labels.push('transit');
+      for (const feature of labels) {
+        rules.push({ mapFeature: feature, options: 'labels.text.fill', paint: { weight } });
+      }
+    }
     for (const line of mapLineStyles(night || this.satellite)) {
       const mapFeature = line.feature;
       if (native.includes(mapFeature)) continue;
@@ -386,7 +473,20 @@ export class MapScene {
       rules.push({ mapFeature: 'landcover', options: 'geometry.fill', paint: { color: land } });
       rules.push({ mapFeature: 'landcover', options: 'labels.text.fill', visibility: false });
       rules.push({ mapFeature: 'landcover.natural', options: 'geometry.fill', paint: { color: land } });
-      rules.push({ mapFeature: 'water', options: 'geometry.fill', paint: { color: water } });
+      // setBuildingEnabled controls the elevated layer. Keep the footprints
+      // distinct in the top-down view even with the uniform landcover fill.
+      if (features.includes('buildings')) {
+        rules.push({ mapFeature: 'landcover.human-made.building', options: 'geometry.fill',
+          paint: { color: night ? '#445870' : '#CCD6E2' }, visibility: true });
+      } else {
+        rules.push({ mapFeature: 'landcover.human-made.building', visibility: false });
+      }
+      if (features.includes('water')) {
+        rules.push({ mapFeature: 'water', options: 'geometry.fill', paint: { color: water } });
+      }
+      if (features.includes('parks')) {
+        rules.push({ mapFeature: 'landcover.parkland', options: 'geometry.fill', paint: { color: night ? '#30584E' : '#C4E2CE' } });
+      }
     }
     this.controller?.setCustomMapStyle({ styleContent: JSON.stringify(rules) }).catch(() => this.update('底图样式暂不可用'));
   }
@@ -410,13 +510,18 @@ export class MapScene {
     this.resetFog();
   }
 
+  private fogOpacity = (): number => {
+    const alpha = fogAlpha(this.store.style.heavy, this.settings.transparency);
+    return this.route && !this.route.guiding && this.settings.enabled.includes('fadeFog') ? Math.round(alpha * 0.45) : alpha;
+  };
+
   private resetFog(): void {
     // A slow render from another library must never appear over the new one.
     this.fog?.destroy();
     if (!this.controller) return;
     if (this.comparison) {
       this.fog = new MistLayer(this.context, this.controller, () => this.phase === '之前' ? this.comparison!.start :
-        this.phase === '之后' ? this.comparison!.end : this.comparison!.union, this.store.style,
+        this.phase === '之后' ? this.comparison!.end : this.comparison!.union, this.store.style, this.fogOpacity,
         () => this.phase === '差异' && this.filter !== '减少' ? this.comparison!.gain : this.empty,
         () => this.phase !== '差异' ? undefined : this.filter !== '新增' ? this.comparison!.loss : this.empty);
       this.fog.move();
@@ -424,7 +529,7 @@ export class MapScene {
     }
     this.highlights = this.store.highlights;
     this.fog = new MistLayer(this.context, this.controller, () => this.edit?.blocks ?? this.store.blocks,
-      this.store.style, () => this.store.highlights);
+      this.store.style, this.fogOpacity, () => this.settings.enabled.includes('recent') ? this.store.highlights : this.empty);
     this.fog.move();
     this.revision = this.store.revision;
   }
@@ -468,10 +573,26 @@ export class MapScene {
     this.fog?.refresh(this.store.style, keys);
   }
 
+  private faceNorth(): void {
+    this.northOnIdle = false;
+    if (!this.controller) return;
+    try {
+      const view = this.controller.getCameraPosition();
+      if (view.bearing) this.controller.moveCamera(map.newCameraPosition({ target: view.target, zoom: view.zoom, bearing: 0 }));
+    } catch (error) {
+      logCameraFailure('north', error as BusinessError);
+    }
+  }
+
   track(active: boolean): void {
-    if (this.follow === active) return;
-    if (active) this.framing++;
+    if (this.closed || this.follow === active) return;
+    this.followCamera = new FollowCamera();
+    if (active) {
+      this.northOnIdle = false;
+      this.framing++;
+    }
     this.follow = active;
+    if (!active && !this.northOnIdle && this.settings.enabled.includes('courseUp')) this.faceNorth();
     this.onFollow(active);
   }
 
@@ -488,6 +609,8 @@ export class MapScene {
 
   clearPoint(): void {
     this.serial++;
+    clearTimeout(this.flash);
+    this.accuracy = 0;
     this.track(false);
     this.marker?.remove();
     this.marker = undefined;
@@ -531,6 +654,10 @@ export class MapScene {
     this.shown = direction;
   }
 
+  private showAccuracy(): boolean {
+    return this.settings.accuracy === 'always' || (this.settings.accuracy === 'poor' && this.accuracy > POOR_ACCURACY);
+  }
+
   async showPoint(point: IFix, added: boolean): Promise<void> {
     const controller = this.controller;
     if (!controller || !this.visible || this.edit) return;
@@ -540,12 +667,17 @@ export class MapScene {
     this.route?.position(position, point);
     if (this.follow) {
       const camera = controller.getCameraPosition();
-      const zoom = this.route?.guiding && camera.zoom < 15 ? 17 : followZoom(camera.zoom);
-      if (this.route?.guiding && distance(camera.target, position) > 2000) {
-        controller.moveCamera(map.newLatLng(position, zoom));
-      } else if (zoom !== camera.zoom || Math.abs(camera.target.latitude - position.latitude) > 0.000001 ||
+      const normal = this.route?.guiding && camera.zoom < 15 ? 17 : followZoom(camera.zoom);
+      const zoom = this.settings.enabled.includes('speedZoom') ? this.followCamera.zoom(point, normal) : normal;
+      const rotate = this.settings.enabled.includes('courseUp');
+      const heading = rotate ? this.followCamera.direction(point) : 0;
+      const turn = Math.abs(((camera.bearing ?? 0) - heading + 540) % 360 - 180);
+      const jump = this.route?.guiding && distance(camera.target, position) > 2000;
+      if (jump || turn >= 1 || zoom !== camera.zoom || Math.abs(camera.target.latitude - position.latitude) > 0.000001 ||
         Math.abs(camera.target.longitude - position.longitude) > 0.000001) {
-        controller.animateCamera(map.newLatLng(position, zoom), 420);
+        const update = rotate ? map.newCameraPosition({ target: position, zoom, bearing: heading }) : map.newLatLng(position, zoom);
+        if (jump) controller.moveCamera(update);
+        else controller.animateCamera(update, 420);
       }
     }
     if (!this.marker) {
@@ -557,7 +689,7 @@ export class MapScene {
     }
     if (!this.pointer) {
       const pointer = await controller.addMarker({
-        position, icon: $r('app.media.heading'), anchorU: 0.5, anchorV: 0.5, clickable: false, visible: false, zIndex: 10
+        position, icon: $r('app.media.heading'), anchorU: 0.5, anchorV: 0.5, flat: true, clickable: false, visible: false, zIndex: 10
       });
       if (serial !== this.serial) { pointer.remove(); return; }
       this.pointer = pointer;
@@ -567,17 +699,20 @@ export class MapScene {
     this.pointer.setPosition(position);
     this.course = point.course;
     this.pointDirection();
+    this.accuracy = point.accuracy;
     const radius = Math.min(500, point.accuracy);
     if (!this.radius) {
       const circle = await controller.addCircle({
-        center: position, radius, strokeWidth: 1, strokeColor: 0x8861B2FF, fillColor: 0x402780FF, zIndex: 3
+        center: position, radius, visible: this.showAccuracy(), strokeWidth: 1, strokeColor: 0x8861B2FF,
+        fillColor: 0x402780FF, zIndex: 3
       });
       if (serial !== this.serial) { circle.remove(); return; }
       this.radius = circle;
     }
     this.radius.setCenter(position);
     this.radius.setRadius(radius);
-    if (added) {
+    this.radius.setVisible(this.showAccuracy());
+    if (added && this.settings.enabled.includes('recent')) {
       clearTimeout(this.flash);
       this.radius.setFillColor(0x99449AFF);
       this.flash = setTimeout(() => this.radius?.setFillColor(0x402780FF), 1200);
@@ -587,19 +722,24 @@ export class MapScene {
   startRoute(tap: (point: IPoint) => void): RouteLayer {
     if (!this.controller) throw new Error('地图尚未就绪。');
     this.track(false);
-    this.route = new RouteLayer(this.context, this.controller, tap);
+    this.route = new RouteLayer(this.context, this.controller, tap,
+      this.settings.enabled.includes('unexplored') ? this.store.blocks : undefined);
+    if (this.settings.enabled.includes('fadeFog')) this.invalidate([]);
     return this.route;
   }
 
   endRoute(): void {
+    const faded = this.route && !this.route.guiding && this.settings.enabled.includes('fadeFog');
     this.route?.clear();
     this.route = undefined;
+    if (faded && !this.closed) this.invalidate([]);
   }
 
   async startGuidance(route: IRoute, changed: (info: IGuidance) => void): Promise<IGuidance> {
     if (!this.route || !this.controller) throw new Error('请先规划路线。');
     const view = cameraView(this.controller.getCameraPosition());
     const state = await this.route.startGuidance(route, view, changed);
+    if (this.settings.enabled.includes('fadeFog')) this.invalidate([]);
     this.serial++;
     this.track(true);
     return state;
@@ -609,6 +749,7 @@ export class MapScene {
     this.serial++;
     this.track(false);
     this.route?.endGuidance();
+    if (this.route && this.settings.enabled.includes('fadeFog')) this.invalidate([]);
   }
 
   previewEdit(edit?: Eraser | Drawing): void {

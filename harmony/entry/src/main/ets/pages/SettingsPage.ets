@@ -1,6 +1,7 @@
 import type { Appearance } from '../core/Appearance';
 import type { RingMode } from '../core/LevelProgress';
 import type { Language } from '../core/Localizer';
+import type { UnitSystem } from '../core/Measurements';
 import type { IWifiRule } from '../core/WifiRule';
 import { ringScale } from '../core/LevelProgress';
 import { Localizer } from '../core/Localizer';
@@ -87,7 +88,7 @@ struct AppearanceSample {
 @Component
 export struct SettingsPage {
   @StorageProp('fowLanguage') l10n: Localizer = new Localizer();
-  private readonly languages: Language[] = ['system', 'zh-CN', 'zh-TW', 'en', 'de'];
+  private readonly languages: Language[] = ['system', 'zh-CN', 'zh-TW', 'en', 'de', 'ja', 'ko'];
   @Require @Prop appearance: Appearance = '跟随系统';
   @Require @Prop ringMode: RingMode = '本级放大';
   @Require @Prop rank: number = 0;
@@ -97,8 +98,11 @@ export struct SettingsPage {
   @Require @Prop satelliteOnly: boolean = false;
   @Require @Prop keepScreenOn: boolean = false;
   @Require @Prop recordHaptics: boolean = true;
+  @Require @Prop milestoneEnabled: boolean = false;
+  @Require changeMilestone: (enabled: boolean) => void = () => {};
   @Require navigate: (page: string) => void = () => {};
   @Require chooseLanguage: (language: Language) => void = () => {};
+  @Require chooseUnits: (system: UnitSystem) => void = () => {};
   @Require chooseAppearance: (mode: Appearance) => void = () => {};
   @Require chooseRing: (mode: RingMode) => void = () => {};
   @Require changeSource: (enabled: boolean) => void = () => {};
@@ -142,6 +146,8 @@ export struct SettingsPage {
       case 'zh-TW': return '繁體中文（台灣）';
       case 'en': return 'English';
       case 'de': return 'Deutsch';
+      case 'ja': return '日本語';
+      case 'ko': return '한국어';
       default: return this.l10n.t('跟随系统');
     }
   }
@@ -160,15 +166,27 @@ export struct SettingsPage {
   }
 
   @Builder
+  private unitPicker() {
+    Row({ space: 8 }) {
+      Text(this.l10n.t('计量单位')).fontSize(15).fontColor($r('app.color.ink')).layoutWeight(1)
+      Select([{ value: this.l10n.t('公制') }, { value: this.l10n.t('英制') }])
+        .value(this.l10n.t(this.l10n.units.system === 'imperial' ? '英制' : '公制'))
+        .selected(this.l10n.units.system === 'imperial' ? 1 : 0)
+        .font({ size: 14 }).fontColor($r('app.color.blue')).backgroundColor(Color.Transparent)
+        .accessibilityDescription(this.l10n.t('计量单位'))
+        .onSelect((index: number) => this.chooseUnits(index === 1 ? 'imperial' : 'metric'))
+    }.width('100%').constraintSize({ minHeight: 46 })
+  }
+
+  @Builder
   private appearanceControls() {
     Column() {
       this.languagePicker()
+      Divider().color($r('app.color.separator'))
+      this.unitPicker()
       Divider().color($r('app.color.separator')).margin({ bottom: 12 })
-      Row() {
-        Text(this.l10n.t('外观')).fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
-        Blank()
-        Text(this.l10n.t('面积单位 · 公制')).fontSize(12).fontColor($r('app.color.muted'))
-      }.width('100%').padding({ left: 3, right: 3 })
+      Text(this.l10n.t('外观')).fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+        .width('100%').padding({ left: 3, right: 3 })
       Row({ space: 8 }) {
         this.theme('跟随系统')
         this.theme('浅色')
@@ -183,6 +201,17 @@ export struct SettingsPage {
         this.ringChoice('本次点阵')
       }.width('100%')
       Divider().color($r('app.color.separator')).margin({ top: 12 })
+      Row({ space: 10 }) {
+        Column({ space: 3 }) {
+          Text(this.l10n.t('里程碑触感')).fontColor($r('app.color.ink')).fontSize(15)
+          Text(this.l10n.t(this.ringMode === '仅等级' ? '每升一级轻振一次' :
+            this.ringMode === '本级放大' ? '黄环每满一圈轻振一次' : '每点亮一颗黄点轻振一次'))
+            .fontSize(12).fontColor($r('app.color.muted'))
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        Toggle({ type: ToggleType.Switch, isOn: this.milestoneEnabled }).selectedColor('#0061D9')
+          .accessibilityText(this.l10n.t('里程碑触感')).onChange((enabled: boolean) => this.changeMilestone(enabled))
+      }.width('100%').padding({ left: 3, top: 10, bottom: 10 })
+      Divider().color($r('app.color.separator'))
       this.link($r('sys.symbol.map'), '地图增强')
     }.width('100%').padding({ left: 13, right: 13, top: 3 })
     .backgroundColor($r('app.color.surface')).borderRadius(20)

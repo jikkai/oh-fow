@@ -1,17 +1,32 @@
 import type { TestContext } from 'node:test';
+import type { IMapPreferences } from '../../core/Appearance';
+import type { ITile } from '../../core/Mist';
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import { createRequire, registerHooks, stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { comparison } from '../../core/Comparison';
-import { explored, flatten, keyAt, reveal, WORLD } from '../../core/Fog';
+import { coordinate, explored, flatten, keyAt, reveal, WORLD } from '../../core/Fog';
 import { Localizer } from '../../core/Localizer';
 import { database, Storage } from './sqlite';
 
-const mapCommon = { DayNightMode: { DAY: 0, NIGHT: 1 }, MapType: { STANDARD: 0, HYBRID: 4 } };
+const mapCommon = { CoordinateType: { WGS84: 1 }, ScaleUnit: { METRIC_UNIT: 0, IMPERIAL_UNIT: 1 }, DayNightMode: { DAY: 0, NIGHT: 1 },
+  MapType: { STANDARD: 0, SATELLITE: 3, HYBRID: 4 } };
+const { renderTile } = createRequire(import.meta.url)('../../../../../../build/mist.node');
+class Task {
+  readonly tile: ITile;
+  readonly paint: (tile: ITile) => ArrayBuffer;
+  constructor(paint: (tile: ITile) => ArrayBuffer, tile: ITile) {
+    this.tile = tile;
+    this.paint = paint;
+  }
+}
 const platform = {
-  mapCommon, map: {}, navi: {}, display: {}, sensor: {}, taskpool: {}, hilog: { warn(..._args: unknown[]) {} },
-  util: { Base64Helper: class {} }, renderTile() { throw new Error('Projection not ready'); }
+  mapCommon, map: {}, navi: {}, display: {}, sensor: {}, taskpool: { Task }, hilog: { warn(..._args: unknown[]) {} },
+  util: { Base64Helper: class {
+    encodeToStringSync(data: Uint8Array) { return Buffer.from(data).toString('base64'); }
+  } }, renderTile
 };
 const key = Symbol.for('fow.map.tests');
 Reflect.set(globalThis, key, platform);
@@ -52,11 +67,13 @@ async function home(t: TestContext, initial = '') {
   const store = database();
   const storage = await Storage.open({ store });
   if (initial) storage.save('camera', initial);
-  const events = new Map<string, () => void>();
+  const events = new Map<string, (reason?: number) => void>();
   const warnings: boolean[] = [];
   const status: string[] = [];
   const noop = () => {};
-  const scene = new MapScene({}, storage, 80, false, 'zh-CN', (message: string) => status.push(message), noop, noop, noop);
+  const follow = t.mock.fn();
+  const toggle = t.mock.fn();
+  const scene = new MapScene({}, storage, 80, false, 'zh-CN', (message: string) => status.push(message), toggle, follow, noop);
   scene.onCameraWarning = (visible: boolean) => warnings.push(visible);
   t.after(() => {
     scene.destroy();
@@ -77,9 +94,24 @@ async function home(t: TestContext, initial = '') {
   const block = () => store.db.exec(`CREATE TRIGGER refuse_camera BEFORE INSERT ON meta WHEN NEW.name='camera'
     BEGIN SELECT RAISE(ABORT,'unavailable'); END;`);
   const unblock = () => store.db.exec('DROP TRIGGER refuse_camera');
-  return { scene, storage, position, controller, warnings, status, save, block, unblock, rules: () => style,
+  return { scene, store, storage, position, controller, warnings, status, save, block, unblock, events, follow, toggle, rules: () => style,
     idle: () => events.get('cameraIdle')!(), read: () => JSON.parse(storage.value('camera') || 'null') };
 }
+
+test('switching a route to a bottom sheet releases the left map inset without persisting a new camera', async t => {
+  const { scene, controller, save } = await home(t);
+  const viewport = t.mock.fn();
+  const logo = t.mock.fn();
+  Object.assign(controller, { setPadding: viewport, setLogoPadding: logo });
+  scene.insets(32, 460);
+  assert.deepEqual(viewport.mock.calls.at(-1)!.arguments[0], { bottom: 32, left: 460 });
+  assert.ok(logo.mock.calls.at(-1)!.arguments[0].left >= 460);
+  scene.insets(220, 0);
+  assert.deepEqual(viewport.mock.calls.at(-1)!.arguments[0], { bottom: 220, left: 0 });
+  const restored = logo.mock.calls.at(-1)!.arguments[0];
+  assert.ok(restored.left < 460 && restored.bottom >= 220);
+  assert.equal(save.mock.callCount(), 0);
+});
 
 test('exploration uses corrected extreme points and viewport padding, and ignores late navigation after a switch', async t => {
   const { scene, storage, controller, position } = await home(t);
@@ -89,7 +121,6 @@ test('exploration uses corrected extreme points and viewport padding, and ignore
   const rectify = async (_ctx: unknown, batch: { location: typeof position.target }[]) => batch.map(({ location }) => ({
     location: { latitude: location.latitude, longitude: location.longitude + offset }
   }));
-  Object.assign(mapCommon, { CoordinateType: { WGS84: 1 } });
   Object.assign(platform.map, {
     newLatLng: (target: typeof position.target, zoom: number) => ({ target, zoom }),
     newLatLngBounds: (bounds: unknown, padding: unknown) => ({ bounds, padding }),
@@ -99,7 +130,6 @@ test('exploration uses corrected extreme points and viewport padding, and ignore
     Reflect.deleteProperty(platform.map, 'rectifyCoordinate');
     Reflect.deleteProperty(platform.map, 'newLatLng');
     Reflect.deleteProperty(platform.map, 'newLatLngBounds');
-    Reflect.deleteProperty(mapCommon, 'CoordinateType');
   });
   const padding = { top: 40, bottom: 110, left: 20, right: 20 };
   await assert.rejects(scene.focusExploration(padding));
@@ -134,11 +164,37 @@ test('exploration uses corrected extreme points and viewport padding, and ignore
 test('changing languages updates the attached map without saving a new camera position', async t => {
   const { scene, controller, save } = await home(t);
   scene.setLanguage('zh-TW');
+  scene.setLanguage('ja');
+  scene.setLanguage('ko');
   scene.setLanguage('de');
   scene.setLanguage('en');
   t.mock.timers.tick(1000);
-  assert.deepEqual(controller.setLanguage.mock.calls.map(call => call.arguments), [['zh-Hant'], ['de'], ['en-Latn-US']]);
+  assert.deepEqual(controller.setLanguage.mock.calls.map(call => call.arguments), [['zh-Hant'], ['ja'], ['ko'], ['de'], ['en-Latn-US']]);
   assert.equal(save.mock.callCount(), 0);
+});
+
+test('a map reopened for imperial units keeps the most recent viewport and changes the scale', async t => {
+  const { scene, storage, position, idle } = await home(t);
+  assert.equal(scene.options.scaleUnit, mapCommon.ScaleUnit.METRIC_UNIT);
+  position.zoom = 13;
+  idle();
+  storage.save('units', 'imperial');
+  scene.destroy();
+  const noop = () => {};
+  const reopened = new MapScene({}, storage, 80, false, 'ko', noop, noop, noop, noop);
+  t.after(() => reopened.destroy());
+  assert.equal(reopened.options.scaleUnit, mapCommon.ScaleUnit.IMPERIAL_UNIT);
+  assert.deepEqual(reopened.options.position, position);
+});
+
+test('gestures delivered after a scale change cannot interrupt following or fold the new map', async t => {
+  const { scene, events, follow, toggle } = await home(t);
+  scene.track(true);
+  scene.destroy();
+  events.get('cameraMoveStart')!(1);
+  events.get('mapClick')!();
+  assert.deepEqual(follow.mock.calls.map(call => call.arguments), [[true]]);
+  assert.equal(toggle.mock.callCount(), 0);
 });
 
 test('consecutive pans save only the last settled view and returning to it cancels a pending save', async t => {
@@ -280,6 +336,238 @@ interface IStyleRule {
   visibility?: boolean;
   paint?: { weight?: number; color?: string };
 }
+
+test('base map choices persist across libraries and a failed write restores the previous satellite layer and scale', async t => {
+  const { scene, controller, storage, store, rules } = await home(t);
+  let type = mapCommon.MapType.STANDARD;
+  let scale = scene.options.scaleControlsEnabled;
+  let buildings = false;
+  Object.assign(controller, {
+    setMapType(value: number) { type = value; }, getMapType: () => type,
+    setScaleControlsEnabled(value: boolean) { scale = value; },
+    setBuildingEnabled(value: boolean) { buildings = value; }
+  });
+  const other = storage.createDatabase('Travel');
+  scene.setDatabase(other);
+  assert.ok(rules().some(rule => rule.mapFeature === 'landcover.human-made.building' && rule.visibility === false));
+  const changed: IMapPreferences = scene.preferences;
+  changed.enabled = changed.enabled.filter(key => !['scale', 'satelliteRoads', 'water', 'boundaries'].includes(key));
+  changed.enabled.push('parks', 'buildings');
+  changed.textSize = 'large';
+  changed.transparency = 4;
+  scene.setPreferences(changed);
+  assert.equal(buildings, true);
+  assert.ok(rules().some(rule => rule.mapFeature === 'landcover.human-made.building' && rule.visibility && rule.paint?.color));
+  assert.equal(scale, false);
+  assert.ok(rules().some(rule => rule.mapFeature === 'landcover.parkland' && rule.paint?.color));
+  assert.ok(!rules().some(rule => rule.mapFeature === 'water' && rule.paint?.color));
+  assert.ok(rules().some(rule => rule.mapFeature === 'administrative' && rule.options === 'geometry.stroke' && !rule.visibility));
+  assert.ok(rules().some(rule => rule.mapFeature === 'road' && rule.visibility === false));
+  const text = () => rules().find(rule => rule.mapFeature === 'administrative' && rule.options === 'labels.text.fill')?.paint?.weight;
+  const large = text()!;
+  changed.textSize = 'small';
+  scene.setPreferences(changed);
+  assert.ok(text()! < large);
+  scene.setSatellite(true);
+  assert.equal(type, mapCommon.MapType.SATELLITE);
+  assert.equal(scene.satellite, true);
+  const retry = scene.preferences;
+  retry.enabled.push('scale', 'satelliteRoads');
+  store.db.exec("CREATE TRIGGER fail_pref BEFORE INSERT ON meta WHEN NEW.name='mapPreferences' BEGIN SELECT RAISE(ABORT,'disk full'); END");
+  assert.throws(() => scene.setPreferences(retry), /disk full/);
+  assert.equal(type, mapCommon.MapType.SATELLITE);
+  assert.equal(scale, false);
+  assert.deepEqual(scene.preferences, changed);
+  store.db.exec('DROP TRIGGER fail_pref');
+  const reopened = await Storage.open({ store });
+  const noop = () => {};
+  const fresh = new MapScene({}, reopened.useDatabase(storage.id), 0, false, 'en', noop, noop, noop, noop);
+  t.after(() => fresh.destroy());
+  assert.deepEqual(fresh.preferences, changed);
+  assert.equal(fresh.options.mapType, mapCommon.MapType.SATELLITE);
+  assert.equal(fresh.options.scaleControlsEnabled, false);
+  scene.setPreferences(retry);
+  assert.equal(type, mapCommon.MapType.HYBRID);
+  assert.equal(scale, true);
+  scene.setSatellite(false);
+  assert.equal(type, mapCommon.MapType.STANDARD);
+  assert.ok(rules().some(rule => rule.mapFeature === 'landcover.parkland'));
+});
+
+test('planning reduces fog temporarily and toggling live gold never discards the recording cells', async t => {
+  const { scene, controller, storage, position } = await home(t);
+  const middle = WORLD / 2;
+  const changed = new Map<number, Uint8Array>();
+  reveal(new Map(), changed, { x: middle + 12, y: middle + 12 });
+  storage.persist({ ...storage.session, active: true }, changed, explored(changed));
+  const saved = structuredClone(storage.highlights);
+  assert.ok(saved.size);
+  position.zoom = 17;
+  const inputs: ITile[] = [];
+  Object.assign(platform.taskpool, { execute: async (task: Task) => {
+    inputs.push(task.tile);
+    return task.paint(task.tile);
+  } });
+  Object.assign(platform.map, { rectifyCoordinate: async (_: unknown, batch: unknown[]) => batch });
+  t.after(() => {
+    Reflect.deleteProperty(platform.map, 'rectifyCoordinate');
+    Reflect.deleteProperty(platform.taskpool, 'execute');
+  });
+  Object.assign(controller, {
+    getProjection: () => ({ getVisibleRegion: () => ({
+      farLeft: coordinate(middle + 2, middle + 2), nearRight: coordinate(middle + 23, middle + 23)
+    }) }),
+    addImageOverlay: async () => ({ remove() {}, setVisible() {} })
+  });
+  const frame = async () => {
+    await setImmediate();
+    const tile = inputs.find(item => item.recentOrigins.length) ?? inputs[0];
+    assert.ok(tile);
+    inputs.length = 0;
+    return tile;
+  };
+  scene.refresh();
+  scene.displayChanged();
+  const normal = await frame();
+  assert.ok(normal.recentOrigins.length);
+  scene.startRoute(() => {});
+  const planning = await frame();
+  assert.ok(planning.alpha < normal.alpha);
+  scene.endRoute();
+  assert.equal((await frame()).alpha, normal.alpha);
+  const prefs: IMapPreferences = scene.preferences;
+  prefs.enabled = prefs.enabled.filter(key => key !== 'recent' && key !== 'fadeFog');
+  prefs.transparency = 4;
+  scene.setPreferences(prefs);
+  const hidden = await frame();
+  assert.equal(hidden.recentOrigins.length, 0);
+  assert.ok(hidden.alpha < normal.alpha);
+  scene.startRoute(() => {});
+  scene.refresh(true);
+  assert.equal((await frame()).alpha, hidden.alpha);
+  prefs.enabled.push('recent');
+  scene.setPreferences(prefs);
+  assert.ok((await frame()).recentOrigins.length);
+  assert.deepEqual(storage.highlights, saved);
+});
+
+test('course and speed control the live camera only while following, deferring north-up until a pan finishes', async t => {
+  const { scene, controller, position, events } = await home(t);
+  const noop = () => {};
+  const resource = Reflect.get(globalThis, '$r');
+  Reflect.set(globalThis, '$r', noop);
+  const view = { ...position, bearing: 0, zoom: 12 };
+  Object.assign(platform.map, {
+    newCameraPosition: (next: typeof view) => next,
+    rectifyCoordinate: async (_: unknown, batch: unknown[]) => batch
+  });
+  t.after(() => {
+    if (resource === undefined) Reflect.deleteProperty(globalThis, '$r');
+    else Reflect.set(globalThis, '$r', resource);
+    Reflect.deleteProperty(platform.map, 'newCameraPosition');
+    Reflect.deleteProperty(platform.map, 'rectifyCoordinate');
+  });
+  const apply = (next: typeof view) => Object.assign(view, next);
+  Object.assign(controller, {
+    getCameraPosition: () => view, animateCamera: apply, moveCamera: apply,
+    addMarker: async () => ({ setPosition: noop, setRotation: noop, setVisible: noop, remove: noop }),
+    addCircle: async () => ({ setCenter: noop, setRadius: noop, setVisible: noop, remove: noop })
+  });
+  const prefs: IMapPreferences = scene.preferences;
+  prefs.enabled.push('courseUp', 'speedZoom');
+  scene.setPreferences(prefs);
+  scene.active(true);
+  scene.track(true);
+  const fix = { ...position.target, time: 10000, course: 92, speed: 15, accuracy: 5 };
+  await scene.showPoint(fix, false);
+  assert.equal(view.bearing, 92);
+  assert.ok(view.zoom > 12);
+  events.get('cameraMoveStart')!(1);
+  assert.equal(view.bearing, 92);
+  view.target = { latitude: 20, longitude: 10 };
+  events.get('cameraIdle')!();
+  await scene.showPoint({ ...fix, time: 15000, course: 270 }, false);
+  assert.equal(view.bearing, 0);
+  assert.deepEqual(view.target, { latitude: 20, longitude: 10 });
+});
+
+test('the accuracy ring switches immediately at the error threshold without hiding the location marker', async t => {
+  const { scene, controller, position } = await home(t);
+  const noop = () => {};
+  const resource = Reflect.get(globalThis, '$r');
+  Reflect.set(globalThis, '$r', noop);
+  t.after(() => {
+    if (resource === undefined) Reflect.deleteProperty(globalThis, '$r');
+    else Reflect.set(globalThis, '$r', resource);
+  });
+  Object.assign(platform.map, { rectifyCoordinate: async (_: unknown, batch: unknown[]) => batch });
+  t.after(() => { Reflect.deleteProperty(platform.map, 'rectifyCoordinate'); });
+  const marker = t.mock.fn();
+  let visible = false;
+  let radius = 0;
+  Object.assign(controller, {
+    addMarker: async () => ({ setPosition: marker, remove: noop }),
+    addCircle: async () => ({
+      setVisible(value: boolean) { visible = value; }, setCenter: noop, setRadius(value: number) { radius = value; }
+    })
+  });
+  scene.active(true);
+  const fix = (accuracy: number) => scene.showPoint({ ...position.target, time: Date.now(), accuracy }, false);
+  await fix(20);
+  assert.equal(visible, false);
+  await fix(21);
+  assert.ok(visible && radius === 21);
+  scene.setPreferences({ ...scene.preferences, accuracy: 'never' });
+  assert.equal(visible, false);
+  const previous = marker.mock.callCount();
+  await fix(38);
+  assert.equal(visible, false);
+  assert.ok(marker.mock.callCount() > previous);
+  scene.setPreferences({ ...scene.preferences, accuracy: 'always' });
+  assert.equal(visible, true);
+  await fix(5);
+  assert.equal(visible, true);
+  scene.setPreferences({ ...scene.preferences, accuracy: 'poor' });
+  assert.equal(visible, false);
+});
+
+test('unexplored highlights can be disabled and compare corrected coordinates without editing the database', async t => {
+  const { scene, controller, storage } = await home(t);
+  const middle = WORLD / 2;
+  const changed = new Map<number, Uint8Array>();
+  reveal(new Map(), changed, { x: middle, y: middle });
+  storage.persist(storage.session, changed, explored(changed));
+  const revision = storage.revision;
+  const project = t.mock.fn(async (_ctx: unknown, batch: { location: { longitude: number, latitude: number } }[]) =>
+    batch.map(({ location }) => ({ location: { latitude: location.latitude, longitude: location.longitude + 0.01 } })));
+  Object.assign(platform.map, { rectifyCoordinate: project });
+  t.after(() => {
+    Reflect.deleteProperty(platform.map, 'rectifyCoordinate');
+  });
+  const colors: number[][] = [];
+  Object.assign(controller, { addPolyline: async () => ({
+    setPoints() {}, remove() {}, setColors(value: number[]) { colors.push(value); }
+  }) });
+  const route = { segments: [
+    [{ latitude: 0, longitude: 0.01 }, { latitude: 0, longitude: 0.011 }],
+    [{ latitude: 0, longitude: 0.02 }, { latitude: 0, longitude: 0.021 }]
+  ], meters: 220, seconds: 120 };
+  await scene.startRoute(() => {}).draw(route, 1);
+  await setImmediate();
+  assert.equal(new Set(colors[0]).size, 2);
+  assert.ok(colors[1].length >= 2, 'Map Kit rejects single-color arrays even for one straight edge');
+  assert.ok(colors[1].every(color => color === colors[0].at(-1)), 'the isolated edge is entirely unexplored');
+  scene.endRoute();
+  const prefs: IMapPreferences = scene.preferences;
+  prefs.enabled = prefs.enabled.filter(key => key !== 'unexplored');
+  scene.setPreferences(prefs);
+  project.mock.resetCalls();
+  await scene.startRoute(() => {}).draw(route, 1);
+  await setImmediate();
+  assert.equal(project.mock.callCount(), 0);
+  assert.equal(colors.length, 2);
+  assert.equal(storage.revision, revision);
+});
 
 test('a hybrid cold start reapplies the latest layer choices after the SDK loads its own labels', async t => {
   const store = database();
@@ -461,14 +749,13 @@ test('guidance follows map coordinates, expires stale cues, restores the plan an
       };
     },
     addMarker: async () => ({ setPosition: noop, remove: noop }),
-    addCircle: async () => ({ setCenter: noop, setRadius: noop }),
+    addCircle: async () => ({ setCenter: noop, setRadius: noop, setVisible: noop }),
     moveCamera: (view: typeof position) => Object.assign(position, view),
     animateCamera: (view: typeof position) => Object.assign(position, view)
   });
   const rectify = async (input: unknown, batch: { location: typeof position.target }[]) => batch.map(({ location }) => ({
     location: { latitude: location.latitude, longitude: location.longitude + 0.01 }
   }));
-  Object.assign(mapCommon, { CoordinateType: { WGS84: 1 } });
   Object.assign(platform.map, {
     newLatLng: (target: typeof position.target, zoom: number) => ({ target, zoom }), rectifyCoordinate: rectify
   });
@@ -479,7 +766,6 @@ test('guidance follows map coordinates, expires stale cues, restores the plan an
     else Reflect.set(globalThis, '$r', resource);
     Reflect.deleteProperty(platform.map, 'rectifyCoordinate');
     Reflect.deleteProperty(platform.map, 'newLatLng');
-    Reflect.deleteProperty(mapCommon, 'CoordinateType');
   });
 
   const layer = scene.startRoute(noop);

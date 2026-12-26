@@ -1,5 +1,5 @@
 import type { IPoint } from './Fog';
-import { distance, LIMIT } from './Fog';
+import { distance, keyAt, LIMIT, project, WORLD } from './Fog';
 
 export type RouteMode = '步行' | '骑行' | '驾车' | '公交';
 
@@ -23,6 +23,47 @@ export interface IRoute {
 
 export type RouteProvider = (mode: RouteMode, start: IPoint, end: IPoint, departureTime?: number) => Promise<IRoute>;
 export type Rectify = (points: IPoint[]) => Promise<IPoint[]>;
+
+export interface IRouteCoverage {
+  points: IPoint[];
+  unexplored: boolean[];
+}
+
+// Match the sampling and bit order of reveal(), but never write a cell.
+// Interpolate only at color changes, preserving every original map vertex.
+export function routeCoverage(line: IPoint[], wgs: IPoint[], blocks: Map<number, Uint8Array>): IRouteCoverage {
+  const points = [line[0]];
+  const unexplored: boolean[] = [];
+  let start = project(wgs[0]);
+  for (let i = 1; i < line.length; i++) {
+    const end = project(wgs[i]);
+    let dx = end.x - start.x;
+    if (dx > WORLD / 2) dx -= WORLD;
+    if (dx < -WORLD / 2) dx += WORLD;
+    const dy = end.y - start.y;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy)));
+    let previous = false;
+    for (let j = 0; j <= steps; j++) {
+      const x = (Math.round(start.x + dx * j / steps) + WORLD) % WORLD;
+      const y = Math.min(WORLD - 1, Math.max(0, Math.round(start.y + dy * j / steps)));
+      const block = blocks.get(keyAt(x, y));
+      const fresh = !block || !(block[(y & 63) * 8 + ((x & 63) >> 3)] & (128 >> (x & 7)));
+      if (j && fresh !== previous) {
+        const t = (j - 0.5) / steps;
+        const a = line[i - 1];
+        const b = line[i];
+        const longitude = a.longitude + ((b.longitude - a.longitude + 540) % 360 - 180) * t;
+        points.push({ latitude: a.latitude + (b.latitude - a.latitude) * t, longitude: (longitude + 540) % 360 - 180 });
+        unexplored.push(previous);
+      }
+      previous = fresh;
+    }
+    points.push(line[i]);
+    unexplored.push(previous);
+    start = end;
+  }
+  return { points, unexplored };
+}
 
 function valid(point: IPoint): boolean {
   return Math.abs(point.latitude) <= LIMIT && point.longitude >= -180 && point.longitude < 180;
@@ -50,37 +91,59 @@ export function routeSegments(lines: IPoint[][]): IPoint[][] {
   return segments;
 }
 
+interface IRouteEdit {
+  index: number;
+  replaced?: IRoute;
+}
+
 export class RouteDraft {
   points: IPoint[] = [];
   mode: RouteMode = '步行';
   exported = false;
-  private legs: IRoute[] = [];
+  // Slot i connects points i and i + 1. Only a split leg loses its cached route.
+  private legs: (IRoute | undefined)[] = [];
+  private edits: IRouteEdit[] = [];
   private revision = 0;
 
-  add(point: IPoint): void {
+  add(point: IPoint, before?: number): void {
     if (!valid(point)) throw new Error('请选择地图范围内的地点。');
-    const previous = this.points[this.points.length - 1];
-    if (previous && distance(previous, point) < 1) throw new Error('两点太近，请重新选点。');
-    this.points.push(point);
+    if (before !== undefined && (!Number.isInteger(before) || before < 1 || before >= this.points.length)) {
+      throw new Error('路线已更改，请重试。');
+    }
+    const index = before ?? this.points.length;
+    const previous = this.points[index - 1];
+    const next = this.points[index];
+    if ((previous && distance(previous, point) < 1) || (next && distance(point, next) < 1)) {
+      throw new Error('两点太近，请重新选点。');
+    }
+    this.edits.push({ index, replaced: this.legs[index - 1] });
+    if (next) this.legs.splice(index - 1, 1, undefined, undefined);
+    else if (previous) this.legs.push(undefined);
+    this.points.splice(index, 0, point);
     this.changed();
   }
 
   undo(): void {
-    this.points.pop();
-    this.legs.length = Math.min(this.legs.length, Math.max(0, this.points.length - 1));
+    const edit = this.edits.pop();
+    if (!edit) return;
+    this.points.splice(edit.index, 1);
+    if (edit.index < this.points.length) this.legs.splice(edit.index - 1, 2, edit.replaced);
+    else this.legs.pop();
     this.changed();
   }
 
   clear(): void {
     this.points = [];
     this.legs = [];
+    this.edits = [];
     this.changed();
   }
 
   select(mode: RouteMode): void {
     if (this.mode !== mode) {
       this.mode = mode;
-      this.legs = [];
+      this.legs.fill(undefined);
+      for (const edit of this.edits) edit.replaced = undefined;
       this.changed();
     }
   }
@@ -96,28 +159,26 @@ export class RouteDraft {
     if (this.points.length < 2) return undefined;
     const revision = ++this.revision;
     const transit = this.mode === '公交';
-    if (transit) this.legs = [];
     let departureTime: number | undefined = undefined;
-    for (let i = this.legs.length; i < this.points.length - 1; i++) {
-      const start = this.points[i];
-      const end = this.points[i + 1];
-      const leg = await provider(this.mode, start, end, departureTime);
-      if (revision !== this.revision) return undefined;
-      if (!leg.segments.length || !(leg.meters > 0)) throw new Error('未找到路线，请调整选点。');
+    let meters = 0;
+    let seconds = 0;
+    let timed = true;
+    const lines: IPoint[][] = [];
+    const steps: ITransitStep[] = [];
+    for (let i = 0; i < this.legs.length; i++) {
+      let leg = this.legs[i];
+      if (!leg) {
+        leg = await provider(this.mode, this.points[i], this.points[i + 1], departureTime);
+        if (revision !== this.revision) return undefined;
+        if (!leg.segments.length || !(leg.meters > 0)) throw new Error('未找到路线，请调整选点。');
+        if (!transit) this.legs[i] = leg;
+      }
       if (transit) {
         if (leg.transit?.length !== leg.segments.length || !leg.transit.some(step => step.kind === '公交')) {
           throw new Error('未找到不含地铁的公交路线，请调整选点。');
         }
         departureTime = Math.max(departureTime ?? 0, Math.ceil(Date.now() / 1000)) + Math.ceil(leg.seconds);
       }
-      this.legs.push(leg);
-    }
-    let meters = 0;
-    let seconds = 0;
-    let timed = true;
-    const lines: IPoint[][] = [];
-    const steps: ITransitStep[] = [];
-    for (const leg of this.legs) {
       meters += leg.meters;
       seconds += leg.seconds;
       if (leg.seconds <= 0) timed = false;

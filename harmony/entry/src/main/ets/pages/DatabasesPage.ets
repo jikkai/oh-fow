@@ -1,7 +1,7 @@
 import type { IDatabase } from '../core/Databases';
 import type { IRestore, Storage } from '../services/Storage';
 import { PRIMARY } from '../core/Databases';
-import { areaText, changeText, level } from '../core/Fog';
+import { level } from '../core/Fog';
 import { Localizer } from '../core/Localizer';
 import { numberText } from '../core/Numbers';
 import { showNotice } from './Feedback';
@@ -58,7 +58,7 @@ export struct DatabasesPage {
   private remove(entry: IDatabase): void {
     this.getUIContext().showAlertDialog({
       title: this.l10n.t('删除「{0}」？', entry.name),
-      message: this.l10n.t('将永久删除该库的 {0} 探索数据和本机快照。WebDAV 上的备份会保留。', areaText(entry.area, this.l10n.locale)),
+      message: this.l10n.t('将永久删除该库的 {0} 探索数据和本机快照。WebDAV 上的备份会保留。', this.l10n.units.area(entry.area)),
       primaryButton: { value: this.l10n.t('取消'), action: () => {} },
       secondaryButton: { value: this.l10n.t('删除'), fontColor: $r('app.color.red'), action: () => this.perform(() => {
         this.store!.deleteDatabase(entry.id);
@@ -78,13 +78,13 @@ export struct DatabasesPage {
       this.getUIContext().showAlertDialog({
         title: this.l10n.t('合并到「{0}」？', target.databaseName),
         message: this.l10n.t('从「{0}」新增 {1}，合并后为 {2}。来源库保持不变。', entry.name,
-          changeText(plan.diff.added, this.l10n.locale), areaText(target.area + plan.diff.added, this.l10n.locale)) +
+          this.l10n.units.change(plan.diff.added), this.l10n.units.area(target.area + plan.diff.added)) +
           (target.area ? '\n' + this.l10n.t('合并前会创建本机快照。') : ''),
         primaryButton: { value: this.l10n.t('取消'), action: () => {} },
         secondaryButton: { value: this.l10n.t('确认合并'), action: () => this.perform(() => {
           target.restore(plan, false);
           this.refresh();
-          this.notice(this.l10n.t('已合并 {0}', changeText(plan.diff.added, this.l10n.locale)));
+          this.notice(this.l10n.t('已合并 {0}', this.l10n.units.change(plan.diff.added)));
         }) }
       });
     }).catch(() => this.notice(this.l10n.t('无法读取数据库，请重试。'))).finally(() => this.progress(''));
@@ -123,7 +123,7 @@ export struct DatabasesPage {
           Column({ space: 4 }) {
             Text(entry.name).fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text('Lv. ' + numberText(level(entry.area).rank, this.l10n.locale) + '  ·  ' + areaText(entry.area, this.l10n.locale)).fontColor($r('app.color.muted'))
+            Text('Lv. ' + numberText(level(entry.area).rank, this.l10n.locale) + '  ·  ' + this.l10n.units.area(entry.area)).fontColor($r('app.color.muted'))
               .minFontSize(11).maxFontSize(13).maxLines(1)
           }.alignItems(HorizontalAlign.Start).layoutWeight(1)
         }.layoutWeight(1).height(68).accessibilityGroup(true).accessibilitySelected(entry.id === this.store!.id)

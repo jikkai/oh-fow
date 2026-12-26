@@ -1,6 +1,7 @@
 import type { Configuration } from '@kit.AbilityKit';
 import { ConfigurationConstant, UIAbility } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 export default class EntryAbility extends UIAbility {
@@ -28,6 +29,13 @@ export default class EntryAbility extends UIAbility {
 
   private async show(stage: window.WindowStage): Promise<void> {
     const win = await stage.getMainWindow();
+    if (deviceInfo.deviceType === 'tablet') {
+      try {
+        await win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_RESTRICTED);
+      } catch {
+        hilog.warn(0, 'Fow', 'Using system window orientation');
+      }
+    }
     await win.setWindowLayoutFullScreen(true);
     const update = (): void => {
       const system = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);

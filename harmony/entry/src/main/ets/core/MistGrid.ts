@@ -11,7 +11,7 @@ export interface IMistTile {
   northeast: IPoint;
 }
 
-// Rotation and tilt are disabled. Keep one spare row on every edge, including
+// Use geographic bounds. Keep one spare row on every edge, including
 // across the date line. Two copies of the same translucent mask must never overlap.
 export function mistGrid(northwest: IPoint, southeast: IPoint, zoom: number,
   previous: IMistTile[] = []): IMistTile[] {

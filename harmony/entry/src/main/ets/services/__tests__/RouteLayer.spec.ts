@@ -3,6 +3,7 @@ import type { IRoute, RouteProvider } from '../../core/Route';
 import { strict as assert } from 'node:assert';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { parseGpx } from '../../core/Gpx';
 import { RouteDraft } from '../../core/Route';
 
@@ -40,6 +41,53 @@ const a = { latitude: 31, longitude: 121 };
 const b = { latitude: 31, longitude: 121.001 };
 const c = { latitude: 31.001, longitude: 121.001 };
 const d = { latitude: 31.001, longitude: 121.002 };
+
+test('replacing a long route stops pending coverage batches without repainting removed overlays', async t => {
+  let release!: () => void;
+  const paused = new Promise<void>(resolve => { release = resolve; });
+  const rectify = t.mock.method(platform.map, 'rectifyCoordinate', async (_: unknown, batch: { location: IPoint }[]) => {
+    await paused;
+    return batch;
+  });
+  const repaint = t.mock.fn();
+  const editor = new RouteLayer({}, {
+    addPolyline: async () => ({ setPoints: repaint, setColors: repaint, remove() {} })
+  }, () => {}, new Map([[1, new Uint8Array(512).fill(255)]]));
+  const line = Array.from({ length: 150 }, (_, i) => ({ latitude: 31, longitude: 121 + i * 0.001 }));
+  await editor.draw({ segments: [line], meters: 15000, seconds: 900 }, 1);
+  editor.clear();
+  release();
+  await setImmediate();
+  assert.equal(rectify.mock.callCount(), 1);
+  assert.equal(repaint.mock.callCount(), 0);
+});
+
+test('insertion highlights only the selected stops, including markers that finish loading later', async t => {
+  const resource = Reflect.get(globalThis, '$r');
+  Reflect.set(globalThis, '$r', (name: string) => name);
+  t.after(() => {
+    if (resource === undefined) Reflect.deleteProperty(globalThis, '$r');
+    else Reflect.set(globalThis, '$r', resource);
+  });
+  const opacity = new Map<IPoint, number>();
+  const editor = new RouteLayer({}, {
+    async addMarker({ position }: { position: IPoint }) {
+      opacity.set(position, 1);
+      return { setAlpha: (alpha: number) => opacity.set(position, alpha), remove: () => opacity.delete(position) };
+    }
+  }, () => {});
+  const visible = () => Array.from(opacity.keys()).filter(point => opacity.get(point) === 1);
+  const pending = editor.stops([a, b, c, d]);
+  editor.highlightLeg(2);
+  await pending;
+  assert.deepEqual(visible(), [b, c]);
+  editor.highlightLeg(1);
+  assert.deepEqual(visible(), [a, b]);
+  editor.highlightLeg(0);
+  assert.deepEqual(visible(), [a, b, c, d]);
+  editor.clear();
+});
+
 const walk = { type: 'pedestrian', pedestrianSection: {
   polyline: [a, b], travelSummary: { length: 96, duration: 75 }
 } };
@@ -100,4 +148,16 @@ test('transit starts the next leg after the earlier bus and refreshes times on a
   t.mock.timers.tick(60000);
   await draft.plan(layer.directions);
   assert.equal(service.mock.calls[3].arguments[1].departureTime, 1175);
+
+  draft.add(d, 1);
+  const rerouted = await draft.plan(layer.directions);
+  assert.deepEqual(service.mock.calls.slice(4).map(call => {
+    const query = call.arguments[1];
+    return [query.origin, query.destination, query.departureTime];
+  }), [[a, d, undefined], [d, b, 1175], [b, c, 1290]]);
+  assert.equal(rerouted?.seconds, 345);
+  assert.deepEqual(rerouted?.segments, [[a, d], [d, b], [b, c]]);
+  const xml = new TextDecoder().decode(await layer.gpx(rerouted!));
+  assert.equal(parseGpx(xml).segments, 3);
+  assert.match(xml, /lon="121\.00200000"[\s\S]*lon="121\.00100000"/);
 });

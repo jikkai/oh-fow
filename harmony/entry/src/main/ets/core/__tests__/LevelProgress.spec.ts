@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { levelSpan } from '../Fog';
-import { readRingMode, ringHint, ringProgress, ringScale, turnFill } from '../LevelProgress';
+import { milestoneCount, readRingMode, ringHint, ringProgress, ringScale, turnFill } from '../LevelProgress';
 import { Localizer } from '../Localizer';
 
 const zh = new Localizer('zh-CN');
@@ -9,6 +9,35 @@ const zh = new Localizer('zh-CN');
 function recording(gained: number, startRank: number) {
   return { active: true, started: 1000, gained, startRank };
 }
+
+test('feedback follows only the selected ring and counts the final lap exactly once on level-up', () => {
+  const session = recording(80, 0);
+  assert.equal(milestoneCount('仅等级', 3900, session, 99), 0);
+  assert.equal(milestoneCount('仅等级', 3900, session, 100), 1);
+  assert.equal(milestoneCount('本级放大', 3900, session, 100), 1);
+  assert.equal(milestoneCount('本级放大', 3900, session, 2100), 3);
+  assert.equal(milestoneCount('本级放大', 4000, session, 1), 0);
+  assert.equal(milestoneCount('仅等级', 3900, session, 12100), 2);
+  assert.equal(milestoneCount('本级放大', 3900, session, 12100), 13);
+});
+
+test('gold laps use the unrounded ring boundary and never replay a completed lap', () => {
+  const session = recording(0, 2);
+  const start = 16000;
+  assert.ok(ringProgress(start + 1428.5, session, '本级放大').turns < 1);
+  assert.equal(milestoneCount('本级放大', start, session, 1428.5), 0);
+  assert.equal(milestoneCount('本级放大', start + 1428.5, session, 0.1), 1);
+  assert.equal(milestoneCount('本级放大', start + 1428.6, session, 1), 0);
+});
+
+test('session dots fire individually, keep their starting scale and do not stack with level-ups or a tenth dot', () => {
+  const session = recording(950, 1);
+  assert.equal(milestoneCount('本次点阵', 15999, session, 1), 0);
+  assert.equal(milestoneCount('本次点阵', 15999, session, 50), 1);
+  assert.equal(milestoneCount('本次点阵', 15999, session, 250), 3);
+  assert.equal(milestoneCount('本次点阵', 16249, recording(1200, 1), 0), 0);
+  assert.equal(milestoneCount('本次点阵', 16249, recording(1200, 1), 100), 1);
+});
 
 test('the blue ring alone tracks the whole level without the gold milestones or session dots', () => {
   const single = readRingMode('仅等级');
@@ -39,6 +68,15 @@ test('the three styles share the same level and settings describe the targets ac
   assert.match(ringScale(magnified.mode, 245, new Localizer('de')), /4\.000 m²/);
   assert.match(ringScale(dots.mode, 245, zh), /400 m²/);
   assert.match(ringHint(area, session, magnified.mode, zh), /3,800 m²/);
+});
+
+test('the same lap and dot goals translate to square feet without rounding the distance left in metres', () => {
+  const us = new Localizer('en', '', 'imperial');
+  assert.equal(ringScale('本级放大', 245, us), '43,056 ft²/lap');
+  assert.equal(ringScale('本次点阵', 245, us), '4,306 ft²/dot');
+  const session = recording(399.9, 245);
+  assert.match(ringHint(241180200, session, '本次点阵', us), /2 ft²/);
+  assert.match(ringHint(241180200, session, '本次点阵', zh), /1 m²/);
 });
 
 test('a single cell is visible in the first level and the last lap never gets cut short', () => {

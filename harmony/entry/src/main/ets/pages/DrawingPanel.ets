@@ -1,8 +1,8 @@
 import type { Drawing } from '../core/Drawing';
 import type { ICell } from '../core/Fog';
 import type { MapScene } from '../services/MapScene';
-import { changeText } from '../core/Fog';
 import { Localizer } from '../core/Localizer';
+import { overEditTools } from '../core/MapLayout';
 import { showNotice } from './Feedback';
 
 type Tool = '移动' | '绘制' | '连线';
@@ -16,6 +16,7 @@ export struct DrawingPanel {
   @Require save: () => void = () => {};
   @Require exportTrack: () => void = () => {};
   @Prop busy: boolean = false;
+  @Prop floating: boolean = false;
   @StorageLink('statusBarHeight') top: number = 0;
   @StorageLink('safeLeft') left: number = 0;
   @StorageLink('safeRight') right: number = 0;
@@ -101,7 +102,8 @@ export struct DrawingPanel {
     const p = event.changedTouches[0];
     if (event.type === TouchType.Cancel || event.touches.length > 1 || !p ||
       p.x < ui.px2vp(this.left) || p.x >= this.canvas.width - ui.px2vp(this.right) ||
-      p.y < ui.px2vp(this.top) || p.y >= this.canvas.height - ui.px2vp(this.bottom) - 112) {
+      p.y < ui.px2vp(this.top) || p.y >= this.canvas.height - ui.px2vp(this.bottom) ||
+      overEditTools(p.x, p.y, this.canvas.width, this.canvas.height - ui.px2vp(this.bottom), this.floating)) {
       this.reset();
       return;
     }
@@ -165,20 +167,21 @@ export struct DrawingPanel {
     Stack({ alignContent: Alignment.Bottom }) {
       if (this.tool !== '移动') {
         Canvas(this.canvas).width('100%').height('100%')
+          .onReady(() => { this.reset(); })
           .hitTestBehavior(HitTestMode.Block).onTouch((event: TouchEvent) => this.touch(event))
       }
       if (this.connected) {
         Button(this.l10n.t('结束本段')).fontSize(14).fontWeight(FontWeight.Medium).height(38)
           .backgroundColor($r('app.color.surface')).fontColor($r('app.color.blue'))
           .shadow({ radius: 10, color: '#30112338', offsetY: 2 })
-          .position({ right: this.getUIContext().px2vp(this.right) + 14, bottom: this.getUIContext().px2vp(this.bottom) + 124 })
+          .position({ right: this.getUIContext().px2vp(this.right) + 14, bottom: this.getUIContext().px2vp(this.bottom) + (this.floating ? 140 : 124) })
           .enabled(!this.working && !this.busy).onClick(() => this.finishLine())
       }
       Column({ space: 4 }) {
         Row() {
           Button(this.l10n.t('取消')).width(66).height(40).fontSize(15).padding(0)
             .fontColor($r('app.color.blue')).backgroundColor(Color.Transparent).onClick(this.cancel)
-          Text(this.undo ? this.l10n.t('新增 {0}', changeText(this.added, this.l10n.locale)) : this.l10n.t('绘制路线'))
+          Text(this.undo ? this.l10n.t('新增 {0}', this.l10n.units.change(this.added)) : this.l10n.t('绘制路线'))
             .fontWeight(FontWeight.Bold).maxLines(1).minFontSize(12).maxFontSize(16)
             .fontColor($r('app.color.ink')).layoutWeight(1).textAlign(TextAlign.Center)
           Button(this.l10n.t('保存')).width(66).height(36).fontSize(15).padding(0)
@@ -197,8 +200,10 @@ export struct DrawingPanel {
             .enabled(this.undo).onClick(this.exportTrack)
         }.width('100%').height(46)
       }.width('100%').constraintSize({ maxWidth: 600 }).backgroundColor($r('app.color.surface'))
-        .enabled(!this.working && !this.busy).borderRadius({ topLeft: 16, topRight: 16 })
-        .padding({ top: 6, bottom: this.getUIContext().px2vp(this.bottom) + 8,
+        .enabled(!this.working && !this.busy)
+        .borderRadius({ topLeft: 16, topRight: 16, bottomLeft: this.floating ? 16 : 0, bottomRight: this.floating ? 16 : 0 })
+        .margin({ bottom: this.floating ? this.getUIContext().px2vp(this.bottom) + 16 : 0 })
+        .padding({ top: 6, bottom: this.floating ? 8 : this.getUIContext().px2vp(this.bottom) + 8,
           left: this.getUIContext().px2vp(this.left) + 12, right: this.getUIContext().px2vp(this.right) + 12 })
         .shadow({ radius: 15, color: '#24112338', offsetY: -1 })
     }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent)

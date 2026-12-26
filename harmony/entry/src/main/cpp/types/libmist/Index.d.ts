@@ -4,7 +4,7 @@ interface IMaskTile {
   zoom: number;
   radius: number;
   white: boolean;
-  heavy: boolean;
+  alpha: number;
   origins: Int32Array;
   pixels: Uint8Array;
   recentOrigins: Int32Array;

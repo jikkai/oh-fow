@@ -1,9 +1,12 @@
+import { fogAlpha } from '../core/Mist';
+
 // The same fictional street plan makes opacity and width comparable without
 // requesting map tiles or exposing the user's location in the picker.
 @Component
 export struct FogSample {
   @Require white: boolean = false;
   @Require heavy: boolean = false;
+  @Prop @Watch('paintFog') transparency: number = 2;
   @Require @Prop @Watch('paintFog') pathWidth: number = 1;
   @Require @Prop @Watch('paintCity') dark: boolean = false;
   private city = new CanvasRenderingContext2D(new RenderingContextSettings(true));
@@ -56,7 +59,7 @@ export struct FogSample {
     c.save();
     c.scale(c.width / 100, c.height / 80);
     c.fillStyle = this.white ? '#FFFFFF' : '#09182C';
-    c.globalAlpha = (this.heavy ? 224 : 168) / 255;
+    c.globalAlpha = fogAlpha(this.heavy, this.transparency) / 255;
     c.fillRect(0, 0, 100, 80);
     c.globalAlpha = 1;
     c.globalCompositeOperation = 'destination-out';

@@ -1,5 +1,5 @@
 import type { Locale } from './Localizer';
-import { numberText, percentText } from './Numbers';
+import { percentText } from './Numbers';
 
 export interface IPoint {
   latitude: number;
@@ -185,14 +185,6 @@ export function level(area: number): ILevel {
 export function formatLevelPercent(percent: number, locale: Locale): string {
   // Don't show the next milestone while the gold ring is still approaching it.
   return percentText(Math.min(percent, Math.floor(percent) + 0.99, 99.99), locale, 2);
-}
-
-export function areaText(area: number, locale: Locale): string {
-  return numberText(area / 1000000, locale, 6) + ' km²';
-}
-
-export function changeText(area: number, locale: Locale): string {
-  return area < 1000000 ? numberText(Math.round(area), locale) + ' m²' : areaText(area, locale);
 }
 
 export function coverageText(area: number, locale: Locale): string {

@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { areaText, changeText, coordinate, coverageText, expand, explored, flatten, formatLevelPercent, GLOBAL_AREA, keyAt, level, mergeChanges, preview, WORLD } from '../Fog';
+import { coordinate, coverageText, expand, explored, flatten, formatLevelPercent, GLOBAL_AREA, keyAt, level, mergeChanges, preview, WORLD } from '../Fog';
+import { Measurements } from '../Measurements';
 import { Trail } from '../Trail';
 
 test('merge preserves local-only pixels, preview reports replacement loss and duplicate import is idempotent', () => {
@@ -55,27 +56,30 @@ test('rounding cannot announce a new percentage or level before the ring crosses
 });
 
 test('total area keeps square metre precision below one km² and after a single new cell', () => {
-  assert.equal(areaText(0, 'zh-CN'), '0.000000 km²');
+  const metric = new Measurements('zh-CN', 'metric');
+  assert.equal(metric.area(0), '0.000000 km²');
   const trail = new Trail();
   const first = trail.append(new Map(), { ...coordinate(501, WORLD / 2), time: 1000, accuracy: 4 }, 1000)!;
-  assert.equal(areaText(first.area, 'zh-CN'), '0.000091 km²');
+  assert.equal(metric.area(first.area), '0.000091 km²');
   const area = 241131329.4;
-  assert.equal(areaText(area, 'zh-CN'), '241.131329 km²');
-  assert.equal(areaText(area + first.area, 'zh-CN'), '241.131420 km²');
-  assert.equal(changeText(first.area, 'zh-CN'), '91 m²');
+  assert.equal(metric.area(area), '241.131329 km²');
+  assert.equal(metric.area(area + first.area), '241.131420 km²');
+  assert.equal(metric.change(first.area), '91 m²');
   assert.notEqual(coverageText(area, 'zh-CN'), coverageText(area + first.area, 'zh-CN'));
   assert.equal(coverageText(0, 'zh-CN'), '0%');
 });
 
 test('area, change and percentages use the selected separators without rounding away precision', () => {
-  for (const locale of ['zh-CN', 'zh-TW', 'en'] as const) {
-    assert.equal(areaText(1234567890, locale), '1,234.567890 km²');
-    assert.equal(changeText(12345, locale), '12,345 m²');
+  for (const locale of ['zh-CN', 'zh-TW', 'en', 'ja', 'ko'] as const) {
+    const metric = new Measurements(locale, 'metric');
+    assert.equal(metric.area(1234567890), '1,234.567890 km²');
+    assert.equal(metric.change(12345), '12,345 m²');
     assert.equal(formatLevelPercent(99.999, locale), '99.99%');
   }
-  assert.equal(areaText(1234567890, 'de'), '1.234,567890 km²');
-  assert.equal(changeText(1234567890, 'de'), '1.234,567890 km²');
-  assert.equal(changeText(12345, 'de'), '12.345 m²');
+  const german = new Measurements('de', 'metric');
+  assert.equal(german.area(1234567890), '1.234,567890 km²');
+  assert.equal(german.change(1234567890), '1.234,567890 km²');
+  assert.equal(german.change(12345), '12.345 m²');
   assert.equal(formatLevelPercent(99.999, 'de'), '99,99\u00a0%');
   assert.equal(coverageText(10000, 'de'), '0,00000000196787\u00a0%');
   assert.equal(coverageText(0, 'de'), '0\u00a0%');

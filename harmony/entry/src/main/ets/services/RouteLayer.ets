@@ -7,12 +7,14 @@ import { util } from '@kit.ArkTS';
 import { map, mapCommon, navi } from '@kit.MapKit';
 import { distance } from '../core/Fog';
 import { encodeGpx } from '../core/Gpx';
-import { routeSegments, toWgs84 } from '../core/Route';
+import { routeCoverage, routeSegments, toWgs84 } from '../core/Route';
 import { RouteGuidance } from '../core/RouteGuidance';
 
 const ROUTE_COLOR = 0xFF0068F1;
 const WALK_COLOR = 0xFF00847E;
 const TRAVELED_COLOR = 0xFF8394A8;
+const OUTLINE_COLOR = 0xE6FFFFFF;
+const UNEXPLORED_COLOR = 0xFFFFB338;
 
 function segmentColor(route: IRoute, index: number): number {
   return route.transit?.[index].kind === '步行' ? WALK_COLOR : ROUTE_COLOR;
@@ -75,8 +77,10 @@ function routeError(code: number): string {
   return '未找到路线，请调整选点或切换方式。';
 }
 
-export async function mapToWgs84(context: common.UIAbilityContext, segments: IPoint[][]): Promise<IPoint[][]> {
+export async function mapToWgs84(context: common.UIAbilityContext, segments: IPoint[][],
+  active?: () => boolean): Promise<IPoint[][]> {
   return toWgs84(segments, async (points: IPoint[]): Promise<IPoint[]> => {
+    if (active && !active()) throw new Error('路线已更改，请重试。');
     const inputs: mapCommon.CoordinateLatLng[] = points.map((point: IPoint): mapCommon.CoordinateLatLng => {
       return { location: point, coordinateType: mapCommon.CoordinateType.WGS84 };
     });
@@ -89,7 +93,11 @@ export class RouteLayer {
   private context: common.UIAbilityContext;
   private controller: map.MapComponentController;
   private markers: map.Marker[] = [];
+  private insertBefore = 0;
   private lines: map.MapPolyline[] = [];
+  private outlines: map.MapPolyline[] = [];
+  private blocks?: Map<number, Uint8Array>;
+  private corrected?: IPoint[][];
   private strokes: map.MapPolyline[] = [];
   private width = 0;
   private guide?: RouteGuidance;
@@ -101,9 +109,11 @@ export class RouteLayer {
   private generation = 0;
   tap: (point: IPoint) => void;
 
-  constructor(context: common.UIAbilityContext, controller: map.MapComponentController, tap: (point: IPoint) => void) {
+  constructor(context: common.UIAbilityContext, controller: map.MapComponentController, tap: (point: IPoint) => void,
+    blocks?: Map<number, Uint8Array>) {
     this.context = context;
     this.controller = controller;
+    this.blocks = blocks;
     this.tap = tap;
   }
 
@@ -162,12 +172,15 @@ export class RouteLayer {
 
   clear(): void {
     this.generation++;
-    this.endGuidance();
+    this.insertBefore = 0;
+    this.endGuidance(false);
     for (const marker of this.markers) marker.remove();
     for (const line of this.lines) line.remove();
     this.markers = [];
     this.lines = [];
     this.strokes = [];
+    this.outlines = [];
+    this.corrected = undefined;
   }
 
   get guiding(): boolean { return !!this.guide; }
@@ -220,7 +233,7 @@ export class RouteLayer {
     this.progress.setVisible(points.length > 1);
   }
 
-  endGuidance(): void {
+  endGuidance(refresh: boolean = true): void {
     if (!this.guide) return;
     const route = this.guide.route;
     clearTimeout(this.expires);
@@ -230,11 +243,23 @@ export class RouteLayer {
     this.progress = undefined;
     for (let i = 0; i < this.completed; i++) this.strokes[i].setColor(segmentColor(route, i));
     this.completed = 0;
+    if (refresh) this.refreshCoverage(route);
     if (this.view) {
       try { this.controller.moveCamera(map.newLatLng(this.view.target, this.view.zoom)); }
       catch { /* The map can already be detached during page teardown. */ }
     }
     this.view = undefined;
+  }
+
+  highlightLeg(before: number): void {
+    this.insertBefore = before;
+    for (let i = 0; i < this.markers.length; i++) {
+      this.markers[i].setAlpha(this.stopAlpha(i));
+    }
+  }
+
+  private stopAlpha(index: number): number {
+    return !this.insertBefore || index === this.insertBefore || index === this.insertBefore - 1 ? 1 : 0.35;
   }
 
   async stops(points: IPoint[]): Promise<void> {
@@ -248,6 +273,7 @@ export class RouteLayer {
       });
       if (id !== this.generation) { marker.remove(); return; }
       this.markers.push(marker);
+      if (this.insertBefore) marker.setAlpha(this.stopAlpha(i));
     }
   }
 
@@ -271,20 +297,47 @@ export class RouteLayer {
     this.controller.animateCamera(map.newLatLngBounds(bounds, padding), 320);
   }
 
+  // Keep the blue/teal mode strokes and navigation progress independent of
+  // coverage. Slow correction must never delay navigation or recolor a new plan.
+  private async highlight(route: IRoute, id: number): Promise<void> {
+    if (!this.blocks?.size) return;
+    if (!this.corrected) {
+      const corrected = await mapToWgs84(this.context, route.segments, () => id === this.generation);
+      if (id !== this.generation) return;
+      this.corrected = corrected;
+    }
+    for (let i = 0; i < route.segments.length; i++) {
+      const part = routeCoverage(route.segments[i], this.corrected[i], this.blocks);
+      this.outlines[i].setPoints(part.points);
+      const colors = part.unexplored.map(fresh => fresh ? UNEXPLORED_COLOR : OUTLINE_COLOR);
+      // Map Kit requires at least two entries and ignores surplus colors.
+      if (colors.length === 1) colors.push(colors[0]);
+      this.outlines[i].setColors(colors);
+    }
+  }
+
+  private refreshCoverage(route: IRoute): void {
+    // The original stroke remains usable even if coordinate correction fails.
+    this.highlight(route, this.generation).catch(() => {});
+  }
+
   async draw(route: IRoute, density: number): Promise<void> {
     const id = this.generation;
     this.width = 4 * density;
+    const outline = this.blocks && !this.blocks.size ? UNEXPLORED_COLOR : OUTLINE_COLOR;
     for (let segment = 0; segment < route.segments.length; segment++) {
       const points = route.segments[segment];
       for (let i = 0; i < 2; i++) {
         const line = await this.controller.addPolyline({
-          points, color: i === 0 ? 0xE6FFFFFF : segmentColor(route, segment), width: i === 0 ? 7 * density : this.width,
+          points, color: i === 0 ? outline : segmentColor(route, segment), width: i === 0 ? 7 * density : this.width,
           zIndex: 6 + i, clickable: false
         });
         if (id !== this.generation) { line.remove(); return; }
         this.lines.push(line);
         if (i === 1) this.strokes.push(line);
+        else this.outlines.push(line);
       }
     }
+    this.refreshCoverage(route);
   }
 }

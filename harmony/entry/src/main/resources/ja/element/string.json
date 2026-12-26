@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "location_reason", "value": "地図に現在地を表示し、記録中に通った場所の霧を晴らします。" },
+    { "name": "background_reason", "value": "記録中は画面をロックしたり他のアプリに切り替えたりしても霧を晴らし続けます。" }
+  ]
+}
