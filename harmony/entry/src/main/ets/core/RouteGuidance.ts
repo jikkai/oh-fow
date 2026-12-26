@@ -1,7 +1,8 @@
 import type { IFix, IPoint } from './Fog';
-import type { Localizer } from './Localizer';
+import type { Locale, Localizer } from './Localizer';
 import type { IRoute } from './Route';
 import { distance, reliable } from './Fog';
+import { numberText } from './Numbers';
 import { displayable } from './Tracking';
 
 type GuideState = '等待定位' | '等待精准定位' | '前往路线' | '偏离路线' | '沿线行进' | '已到达';
@@ -38,8 +39,8 @@ interface ICue {
   action: string;
 }
 
-export function routeLength(meters: number): string {
-  return meters < 1000 ? Math.round(meters) + '\u00a0m' : (meters / 1000).toFixed(2) + '\u00a0km';
+export function routeLength(meters: number, locale: Locale): string {
+  return meters < 1000 ? numberText(Math.round(meters), locale) + '\u00a0m' : numberText(meters / 1000, locale, 2) + '\u00a0km';
 }
 
 export function routeTime(seconds: number, l10n: Localizer): string {
@@ -62,8 +63,8 @@ function towards(position: IPoint, target: IPoint): (l10n: Localizer) => string 
   const scale = Math.cos((position.latitude + target.latitude) * Math.PI / 360);
   const angle = direction(wrap(target.longitude - position.longitude) * scale, target.latitude - position.latitude);
   const compass = ['北', '东北', '东', '东南', '南', '西南', '西', '西北'][Math.round(angle / 45 + 8) % 8];
-  const length = routeLength(distance(position, target));
-  return (l10n: Localizer) => l10n.t('向{0} {1}', l10n.t(compass), length);
+  const meters = distance(position, target);
+  return (l10n: Localizer) => l10n.t('向{0} {1}', l10n.t(compass), routeLength(meters, l10n.locale));
 }
 
 // Both the route and the position must be in Map Kit's display coordinates.
@@ -173,8 +174,9 @@ export class RouteGuidance {
     if (this.route.transit) {
       const current = this.route.transit[this.match.segment];
       const next = this.route.transit[this.match.segment + 1];
-      const left = routeLength(Math.max(0, this.segmentEnds[this.match.segment] - this.match.along));
+      const meters = Math.max(0, this.segmentEnds[this.match.segment] - this.match.along);
       return this.result('沿线行进', (l10n: Localizer) => {
+        const left = routeLength(meters, l10n.locale);
         if (current.kind === '公交') {
           const stop = current.to ? l10n.t('{0}下车', current.to) : l10n.t('{0} 后下车', left);
           return (current.line || l10n.t('公交')) + ' · ' + stop;
@@ -185,8 +187,9 @@ export class RouteGuidance {
     }
     const next = this.cues.find(item => item.offset > this.match!.along + 2);
     if (next) {
-      const length = routeLength(next.offset - this.match.along);
-      return this.result('沿线行进', (l10n: Localizer) => l10n.t('{0} 后{1}', length, l10n.t(next.action)));
+      const meters = next.offset - this.match.along;
+      return this.result('沿线行进', (l10n: Localizer) =>
+        l10n.t('{0} 后{1}', routeLength(meters, l10n.locale), l10n.t(next.action)));
     }
     return this.result('沿线行进', (l10n: Localizer) => l10n.t(remaining > threshold ? '沿线前往终点' : '接近终点'));
   }

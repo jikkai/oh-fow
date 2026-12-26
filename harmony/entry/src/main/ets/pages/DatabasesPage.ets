@@ -3,6 +3,7 @@ import type { IRestore, Storage } from '../services/Storage';
 import { PRIMARY } from '../core/Databases';
 import { areaText, changeText, level } from '../core/Fog';
 import { Localizer } from '../core/Localizer';
+import { numberText } from '../core/Numbers';
 import { showNotice } from './Feedback';
 
 @Component
@@ -57,7 +58,7 @@ export struct DatabasesPage {
   private remove(entry: IDatabase): void {
     this.getUIContext().showAlertDialog({
       title: this.l10n.t('删除「{0}」？', entry.name),
-      message: this.l10n.t('将永久删除该库的 {0} 探索数据和本机快照。WebDAV 上的备份会保留。', areaText(entry.area)),
+      message: this.l10n.t('将永久删除该库的 {0} 探索数据和本机快照。WebDAV 上的备份会保留。', areaText(entry.area, this.l10n.locale)),
       primaryButton: { value: this.l10n.t('取消'), action: () => {} },
       secondaryButton: { value: this.l10n.t('删除'), fontColor: $r('app.color.red'), action: () => this.perform(() => {
         this.store!.deleteDatabase(entry.id);
@@ -77,7 +78,7 @@ export struct DatabasesPage {
       this.getUIContext().showAlertDialog({
         title: this.l10n.t('合并到「{0}」？', target.databaseName),
         message: this.l10n.t('从「{0}」新增 {1}，合并后为 {2}。来源库保持不变。', entry.name,
-          changeText(plan.diff.added, this.l10n.locale), areaText(target.area + plan.diff.added)) +
+          changeText(plan.diff.added, this.l10n.locale), areaText(target.area + plan.diff.added, this.l10n.locale)) +
           (target.area ? '\n' + this.l10n.t('合并前会创建本机快照。') : ''),
         primaryButton: { value: this.l10n.t('取消'), action: () => {} },
         secondaryButton: { value: this.l10n.t('确认合并'), action: () => this.perform(() => {
@@ -122,7 +123,7 @@ export struct DatabasesPage {
           Column({ space: 4 }) {
             Text(entry.name).fontSize(16).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text('Lv. ' + level(entry.area).rank + '  ·  ' + areaText(entry.area)).fontColor($r('app.color.muted'))
+            Text('Lv. ' + numberText(level(entry.area).rank, this.l10n.locale) + '  ·  ' + areaText(entry.area, this.l10n.locale)).fontColor($r('app.color.muted'))
               .minFontSize(11).maxFontSize(13).maxLines(1)
           }.alignItems(HorizontalAlign.Start).layoutWeight(1)
         }.layoutWeight(1).height(68).accessibilityGroup(true).accessibilitySelected(entry.id === this.store!.id)

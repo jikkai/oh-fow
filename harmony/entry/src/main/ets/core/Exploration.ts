@@ -1,5 +1,7 @@
 import type { ICell, IPoint } from './Fog';
+import type { Locale } from './Localizer';
 import { bitCount, coordinate, origin } from './Fog';
+import { numberText } from './Numbers';
 
 export interface IBounds {
   north: IPoint;
@@ -60,8 +62,8 @@ export class Exploration {
   }
 }
 
-export function coordinateText(point: IPoint, latitude: boolean): string {
+export function coordinateText(point: IPoint, latitude: boolean, locale: Locale): string {
   const value = latitude ? point.latitude : point.longitude;
-  const direction = latitude ? (value < 0 ? 'S' : 'N') : (value < 0 ? 'W' : 'E');
-  return Math.abs(value).toFixed(6) + '° ' + direction;
+  const direction = latitude ? (value < 0 ? 'S' : 'N') : (value < 0 ? 'W' : locale === 'de' ? 'O' : 'E');
+  return numberText(Math.abs(value), locale, 6) + '° ' + direction;
 }

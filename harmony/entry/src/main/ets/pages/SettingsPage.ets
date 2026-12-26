@@ -87,7 +87,7 @@ struct AppearanceSample {
 @Component
 export struct SettingsPage {
   @StorageProp('fowLanguage') l10n: Localizer = new Localizer();
-  private readonly languages: Language[] = ['system', 'zh-CN', 'zh-TW', 'en'];
+  private readonly languages: Language[] = ['system', 'zh-CN', 'zh-TW', 'en', 'de'];
   @Require @Prop appearance: Appearance = '跟随系统';
   @Require @Prop ringMode: RingMode = '本级放大';
   @Require @Prop rank: number = 0;
@@ -96,11 +96,13 @@ export struct SettingsPage {
   @Require @Prop active: boolean = false;
   @Require @Prop satelliteOnly: boolean = false;
   @Require @Prop keepScreenOn: boolean = false;
+  @Require @Prop recordHaptics: boolean = true;
   @Require navigate: (page: string) => void = () => {};
   @Require chooseLanguage: (language: Language) => void = () => {};
   @Require chooseAppearance: (mode: Appearance) => void = () => {};
   @Require chooseRing: (mode: RingMode) => void = () => {};
   @Require changeSource: (enabled: boolean) => void = () => {};
+  @Require changeHaptics: (enabled: boolean) => void = () => {};
   @Require changeScreen: (enabled: boolean) => void = () => {};
 
   @Builder
@@ -139,6 +141,7 @@ export struct SettingsPage {
       case 'zh-CN': return '简体中文';
       case 'zh-TW': return '繁體中文（台灣）';
       case 'en': return 'English';
+      case 'de': return 'Deutsch';
       default: return this.l10n.t('跟随系统');
     }
   }
@@ -232,6 +235,13 @@ export struct SettingsPage {
         Text(this.l10n.t('记录时保持屏幕常亮')).fontSize(15).fontColor($r('app.color.ink')).layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.keepScreenOn }).selectedColor('#0061D9')
           .accessibilityText(this.l10n.t('记录时保持屏幕常亮')).onChange((enabled: boolean) => this.changeScreen(enabled))
+      }.width('100%').constraintSize({ minHeight: 48 }).padding({ top: 6, bottom: 6 })
+      this.separator()
+      Row({ space: 10 }) {
+        this.icon($r('sys.symbol.waveform'))
+        Text(this.l10n.t('记录键触感反馈')).fontSize(15).fontColor($r('app.color.ink')).layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.recordHaptics }).selectedColor('#0061D9')
+          .accessibilityText(this.l10n.t('记录键触感反馈')).onChange((enabled: boolean) => this.changeHaptics(enabled))
       }.width('100%').constraintSize({ minHeight: 48 }).padding({ top: 6, bottom: 6 })
     }.width('100%').padding({ left: 16, right: 14 }).borderRadius(18).backgroundColor($r('app.color.surface'))
   }

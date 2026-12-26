@@ -107,9 +107,10 @@ test('the primary preserves its blocks and preferences across creation, switchin
   const rule = JSON.stringify({ enabled: true, networks: ['Home'] });
   original.save('wifiStop', rule);
   original.save('keepScreenOn', '1');
+  original.save('recordHaptics', '0');
   original.save('levelRing', '本次点阵');
   original.save('appearance', '深色');
-  original.save('language', 'en');
+  original.save('language', 'de');
   original.snapshot();
   const flight = original.createDatabase('Flight');
   assert.equal(flight.blocks.size, 0);
@@ -123,7 +124,9 @@ test('the primary preserves its blocks and preferences across creation, switchin
   assert.equal(flight.value('keepScreenOn'), '1');
   assert.equal(flight.value('levelRing'), '本次点阵');
   assert.equal(flight.value('appearance'), '深色');
-  assert.equal(flight.value('language'), 'en');
+  assert.equal(flight.value('language'), 'de');
+  assert.equal(flight.value('recordHaptics'), '0');
+  flight.save('recordHaptics', '1');
   flight.save('language', 'zh-TW');
   flight.save('appearance', '浅色');
   flight.save('levelRing', '仅等级');
@@ -144,6 +147,7 @@ test('the primary preserves its blocks and preferences across creation, switchin
   assert.equal(main.value('traffic'), '1');
   assert.equal(main.value('trackMode'), '常规');
   assert.equal(main.value('keepScreenOn'), '');
+  assert.equal(main.value('recordHaptics'), '1');
   assert.equal(readRingMode(main.value('levelRing')), '仅等级');
   assert.equal(main.value('appearance'), '浅色');
   assert.equal(main.value('language'), 'zh-TW');

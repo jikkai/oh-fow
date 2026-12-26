@@ -4,6 +4,7 @@ import { accessibility } from '@kit.AccessibilityKit';
 import { formatLevelPercent } from '../core/Fog';
 import { DOTS, turnFill } from '../core/LevelProgress';
 import { Localizer } from '../core/Localizer';
+import { numberText } from '../core/Numbers';
 
 @Component
 export struct LevelRing {
@@ -122,7 +123,7 @@ export struct LevelRing {
 
   private title(): string {
     if (this.preview) return 'Lv.';
-    return this.detail ? formatLevelPercent(this.progress.percent) : String(this.progress.rank);
+    return this.detail ? formatLevelPercent(this.progress.percent, this.l10n.locale) : numberText(this.progress.rank, this.l10n.locale);
   }
 
   build() {

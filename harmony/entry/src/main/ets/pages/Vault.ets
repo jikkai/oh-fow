@@ -6,6 +6,7 @@ import type { ICheckpoint, IRestore, Storage } from '../services/Storage';
 import { snapshotDirectory } from '../core/Dav';
 import { areaText, changeText, level } from '../core/Fog';
 import { Localizer } from '../core/Localizer';
+import { numberText } from '../core/Numbers';
 import { shotDate, shotTime, Timeline } from '../core/Timeline';
 import { Backup, clientFor } from '../services/Backup';
 import { CredentialError } from '../services/WebDavCredentials';
@@ -377,14 +378,14 @@ export struct Vault {
       Column({ space: 3 }) {
         Text(this.database).fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(areaText(this.area)).fontSize(14).fontColor($r('app.color.muted'))
+        Text(areaText(this.area, this.l10n.locale)).fontSize(14).fontColor($r('app.color.muted'))
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
       Row({ space: 5 }) {
         SymbolGlyph($r('sys.symbol.arrow_left_arrow_right')).fontSize(15).fontColor([$r('app.color.blue')])
         Text(this.l10n.t('切换数据库')).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('app.color.blue'))
       }.padding({ left: 13, right: 13 }).height(36).backgroundColor($r('app.color.soft')).borderRadius(18)
     }.width('100%').padding({ top: 2, bottom: 4, left: 6, right: 2 })
-    .accessibilityGroup(true).accessibilityText(this.l10n.t('当前数据库，{0}，{1}', this.database, areaText(this.area)))
+    .accessibilityGroup(true).accessibilityText(this.l10n.t('当前数据库，{0}，{1}', this.database, areaText(this.area, this.l10n.locale)))
     .accessibilityDescription(this.l10n.t('切换或管理数据库')).onClick(() => this.open('数据库'))
   }
 
@@ -518,7 +519,7 @@ export struct Vault {
     if (this.state.files.length) {
       Column() {
         ForEach(this.state.files, (file: ICheckpoint) => {
-          this.entry(this.timestamp(file.time), this.l10n.t(file.name) + ' · ' + areaText(file.area),
+          this.entry(this.timestamp(file.time), this.l10n.t(file.name) + ' · ' + areaText(file.area, this.l10n.locale),
             () => this.inspect(file), file)
         }, (file: ICheckpoint) => file.database + '/' + file.checkpoint)
       }.borderRadius(16).clip(true)
@@ -607,7 +608,7 @@ export struct Vault {
       Radio({ value: label, group: 'restore' }).checked(this.replace === replace)
         .onChange((checked: boolean) => { if (checked) this.replace = replace; })
       Text(label).fontSize(15).fontColor($r('app.color.ink')).layoutWeight(1)
-      Text(areaText(area)).fontSize(14).fontColor($r('app.color.muted'))
+      Text(areaText(area, this.l10n.locale)).fontSize(14).fontColor($r('app.color.muted'))
     }.width('100%').constraintSize({ minHeight: 48 }).padding({ left: 8, right: 16 })
     .onClick(() => { this.replace = replace; })
   }
@@ -615,7 +616,7 @@ export struct Vault {
   @Builder
   private vrssExport() {
     Column() {
-      this.item(this.l10n.t('仅导出探索区域'), () => areaText(this.area), () => this.exportData('VRSS'))
+      this.item(this.l10n.t('仅导出探索区域'), () => areaText(this.area, this.l10n.locale), () => this.exportData('VRSS'))
     }.borderRadius(16).clip(true)
     this.hint(this.l10n.t('若要保留徽章、标记和逐日记录，请在下方选择一份已合并的原始 VRSS。附加数据会原样保留，新增探索只写入地图。'))
     Column() {
@@ -627,8 +628,8 @@ export struct Vault {
   private trackPreview() {
     if (this.state.plan) {
       Column() {
-        this.item(this.l10n.t('轨迹段'), String(this.state.plan.segments))
-        this.item(this.l10n.t('轨迹点'), String(this.state.plan.points))
+        this.item(this.l10n.t('轨迹段'), numberText(this.state.plan.segments, this.l10n.locale))
+        this.item(this.l10n.t('轨迹点'), numberText(this.state.plan.points, this.l10n.locale))
         if (this.state.plan.splits) {
           this.item(this.l10n.t('异常间隔分段'), this.l10n.t('{0} 处', this.state.plan.splits))
         }
@@ -636,8 +637,8 @@ export struct Vault {
           this.item(this.l10n.t('已跳过异常点'), this.l10n.t('{0} 个', this.state.plan.skipped))
         }
         this.item(this.l10n.t('新增探索'), changeText(this.state.plan.diff.added, this.l10n.locale))
-        this.item(this.l10n.t('合并后面积'), areaText(this.area + this.state.plan.diff.added))
-        this.item(this.l10n.t('合并后等级'), 'Lv. ' + level(this.area + this.state.plan.diff.added).rank)
+        this.item(this.l10n.t('合并后面积'), areaText(this.area + this.state.plan.diff.added, this.l10n.locale))
+        this.item(this.l10n.t('合并后等级'), 'Lv. ' + numberText(level(this.area + this.state.plan.diff.added).rank, this.l10n.locale))
       }.borderRadius(16).clip(true)
       if (this.state.plan.diff.added > 0) {
         this.hint(this.l10n.t('仅合并未探索区域。各段独立绘制，不连接断点，不保存原始轨迹。'))
@@ -650,7 +651,7 @@ export struct Vault {
   private preview() {
     if (this.state.plan) {
       Column() {
-        this.item(this.l10n.t('本机已探索'), areaText(this.area))
+        this.item(this.l10n.t('本机已探索'), areaText(this.area, this.l10n.locale))
         this.item(this.l10n.t('仅存档中存在'), changeText(this.state.plan.diff.added, this.l10n.locale))
         this.item(this.l10n.t('仅本机存在'), changeText(this.state.plan.diff.removed, this.l10n.locale))
       }.borderRadius(16).clip(true)
@@ -680,9 +681,9 @@ export struct Vault {
           SymbolGlyph($r('sys.symbol.externaldrive')).fontSize(17).fontColor([$r('app.color.blue')])
           Text(this.database).fontSize(15).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
             .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(areaText(this.area)).fontSize(13).fontColor($r('app.color.muted'))
+          Text(areaText(this.area, this.l10n.locale)).fontSize(13).fontColor($r('app.color.muted'))
         }.width('100%').padding({ left: 6, right: 6, bottom: 2 }).accessibilityGroup(true)
-        .accessibilityText(this.l10n.t('当前数据库，{0}，{1}', this.database, areaText(this.area)))
+        .accessibilityText(this.l10n.t('当前数据库，{0}，{1}', this.database, areaText(this.area, this.l10n.locale)))
       }
       if (this.pageName === '存档与备份') {
         this.overview()

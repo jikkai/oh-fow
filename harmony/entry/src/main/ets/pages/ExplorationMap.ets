@@ -170,7 +170,7 @@ export struct ExplorationMap {
       Row({ space: 8 }) {
         Column({ space: 3 }) {
           Text(this.l10n.t('探索面积')).fontSize(14).fontColor('#C8DEFA')
-          Text(areaText(this.area)).maxLines(1).minFontSize(16).maxFontSize(32)
+          Text(areaText(this.area, this.l10n.locale)).maxLines(1).minFontSize(16).maxFontSize(32)
             .fontWeight(FontWeight.Bold).fontColor(Color.White)
         }.alignItems(HorizontalAlign.Start).layoutWeight(1).accessibilityGroup(true)
         if (this.canFocus) {
@@ -193,7 +193,7 @@ export struct ExplorationMap {
         Text(this.l10n.t('探索足迹')).fontSize(13).fontColor('#D8EAFF')
         Row({ space: 6 }) {
           Text(this.l10n.t('全球覆盖率')).fontSize(13).fontColor('#C8DEFA')
-          Text(coverageText(this.area)).fontWeight(FontWeight.Medium).fontColor(Color.White)
+          Text(coverageText(this.area, this.l10n.locale)).fontWeight(FontWeight.Medium).fontColor(Color.White)
             .maxLines(1).minFontSize(10).maxFontSize(14).flexShrink(1)
         }.layoutWeight(1).justifyContent(FlexAlign.End).accessibilityGroup(true)
       }.width('100%').padding({ left: 4, right: 4 })

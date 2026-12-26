@@ -6,6 +6,9 @@ test('system language honors explicit scripts and regional variants, with simpli
   for (const system of ['zh-Hant', 'zh-Hant-TW', 'zh_TW', 'zh-HK', 'zh-MO']) {
     assert.equal(new Localizer('system', system).locale, 'zh-TW');
   }
+  for (const system of ['de', 'de-DE', 'de_AT', 'de-Latn-DE']) {
+    assert.equal(new Localizer('system', system).locale, 'de');
+  }
   for (const system of ['zh-Hans-TW', 'zh-CN', 'ja-JP', '']) {
     assert.equal(new Localizer('system', system).locale, 'zh-CN');
   }
@@ -20,6 +23,15 @@ test('formatted messages preserve literal database names and use the English cou
   assert.equal(en.t('{0} 个网络', 1), '1 network');
   assert.equal(en.t('{0} 个网络', 2), '2 networks');
   assert.equal(new Localizer('zh-TW').t('{0} 个网络', 1), '1 個網路');
+});
+
+test('a saved German preference groups counts but leaves names and dates intact', () => {
+  const de = new Localizer(readLanguage('de'), 'en-US');
+  assert.equal(de.t('已探索 {0} 格', 1), '1 Feld');
+  assert.equal(de.t('已探索 {0} 格', 1234567), '1.234.567 Felder');
+  assert.equal(de.t('已切换至「{0}」', '2026 {0} $&'), 'Zu „2026 {0} $&“ gewechselt');
+  assert.equal(de.t('{0} 年', '2026'), '2026');
+  assert.equal(new Localizer('en', 'de-DE').t('已探索 {0} 格', 1234567), '1,234,567 cells');
 });
 
 test('worker and backup errors preserve limits and status codes but hide arbitrary server details', () => {

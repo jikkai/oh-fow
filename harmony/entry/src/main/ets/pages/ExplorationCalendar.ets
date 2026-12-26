@@ -6,6 +6,7 @@ import type { Storage } from '../services/Storage';
 import { MapComponent } from '@kit.MapKit';
 import { changeText } from '../core/Fog';
 import { Localizer } from '../core/Localizer';
+import { numberText } from '../core/Numbers';
 import { calendarDate, monthOf, monthTitle, shotDate, shotTime, snapshotInfo, Timeline } from '../core/Timeline';
 import { Backup } from '../services/Backup';
 import { MapScene } from '../services/MapScene';
@@ -204,7 +205,7 @@ export struct ExplorationCalendar {
         Row({ space: 10 }) {
           Text(shotTime(this.time(index), true)).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
             .maxLines(1).minFontSize(14).maxFontSize(18).fontFeature('tnum 1')
-          Text(snapshotInfo(this.timeline.files[index])).maxLines(1).minFontSize(10).maxFontSize(13)
+          Text(snapshotInfo(this.timeline.files[index], this.l10n.locale)).maxLines(1).minFontSize(10).maxFontSize(13)
             .fontColor($r('app.color.muted')).flexShrink(1)
         }.width('100%')
         if (this.sameTime(index)) {
@@ -257,7 +258,7 @@ export struct ExplorationCalendar {
           } else {
             ForEach(this.timeline.years, (year: number) => {
               Column() {
-                Text(this.l10n.t('{0} 年', year)).fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+                Text(this.l10n.t('{0} 年', String(year))).fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
                   .height(36).padding({ left: 6 })
                 ForEach([0, 4, 8], (start: number) => {
                   Row({ space: 4 }) {
@@ -588,7 +589,7 @@ export struct ExplorationCalendar {
   private metricValue(kind: ChangeFilter): string {
     const n = kind === '新增' ? this.added : kind === '减少' ? -this.removed : this.added - this.removed;
     if (Math.abs(n) < 0.001) return '0 m²';
-    return (n > 0 ? '+' : '−') + (Math.abs(n) < 1 ? Math.abs(n).toFixed(2) + ' m²' : changeText(Math.abs(n), this.l10n.locale));
+    return (n > 0 ? '+' : '−') + (Math.abs(n) < 1 ? numberText(Math.abs(n), this.l10n.locale, 2) + ' m²' : changeText(Math.abs(n), this.l10n.locale));
   }
 
   private color(kind: ChangeFilter): ResourceColor {

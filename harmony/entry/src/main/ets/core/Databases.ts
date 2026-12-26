@@ -36,7 +36,8 @@ export class DatabaseScope {
 
   key(name: string): string {
     if (this.id === PRIMARY || ['activeDatabase', 'connected', 'davTarget', 'davLease', 'camera', 'satellite', 'traffic', 'roadNames', 'transit',
-      'nativeMapLines', 'style', 'language', 'appearance', 'dockMetric', 'levelRing', 'trackMode', 'wifiStop', 'keepScreenOn', 'satelliteOnly'].includes(name)) return name;
+      'nativeMapLines', 'style', 'language', 'appearance', 'dockMetric', 'levelRing', 'trackMode', 'wifiStop',
+      'keepScreenOn', 'recordHaptics', 'satelliteOnly'].includes(name)) return name;
     return this.id + '/' + name;
   }
 }

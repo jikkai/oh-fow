@@ -1,5 +1,6 @@
 import type { IFile } from './Archive';
-import type { Localizer } from './Localizer';
+import type { Locale, Localizer } from './Localizer';
+import { numberText } from './Numbers';
 
 export interface IInterval {
   start: number;
@@ -49,10 +50,11 @@ export function shotTime(time: number, seconds: boolean = false): string {
     .map((v: number) => String(v).padStart(2, '0')).join(':');
 }
 
-export function snapshotInfo(file: IFile): string {
+export function snapshotInfo(file: IFile, locale: Locale): string {
   const format = file.name.slice(-4).toUpperCase();
   if (!(file.size > 0)) return format;
-  const size = file.size < 1048576 ? (file.size / 1024).toFixed(1) + ' KB' : (file.size / 1048576).toFixed(1) + ' MB';
+  const size = file.size < 1048576 ? numberText(file.size / 1024, locale, 1) + ' KB' :
+    numberText(file.size / 1048576, locale, 1) + ' MB';
   return format + ' · ' + size;
 }
 

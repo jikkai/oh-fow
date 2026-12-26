@@ -1,4 +1,5 @@
 import type { AnimatorResult } from '@kit.ArkUI';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { vibrator } from '@kit.SensorServiceKit';
 import { Localizer } from '../core/Localizer';
 
@@ -9,6 +10,7 @@ export struct RecordButton {
   @StorageProp('fowLanguage') l10n: Localizer = new Localizer();
   @Require @Prop @Watch('resetHold') running: boolean = false;
   @Require @Prop @Watch('resetHold') pending: boolean = false;
+  @Require @Prop haptics: boolean = true;
   @Prop paused: boolean = false;
   @Require toggle: () => void = () => {};
   @Require confirmToggle: () => void = () => {};
@@ -41,6 +43,15 @@ export struct RecordButton {
       if (this.motion === motion) this.progress = value;
     };
     motion.play();
+  }
+
+  private async vibrate(): Promise<void> {
+    const effectId = this.running ? vibrator.HapticFeedback.EFFECT_SHARP : vibrator.HapticFeedback.EFFECT_HARD;
+    if (await vibrator.isSupportEffect(effectId)) {
+      await vibrator.startVibration({ type: 'preset', effectId }, { usage: 'touch' });
+    } else {
+      await vibrator.startVibration({ type: 'time', duration: 40 }, { usage: 'touch' });
+    }
   }
 
   private discScale(): number {
@@ -89,7 +100,9 @@ export struct RecordButton {
         .onAction(() => {
           if (!this.holding || this.pending) return;
           this.resetHold();
-          vibrator.startVibration({ type: 'time', duration: 22 }, { usage: 'touch' }).catch(() => {});
+          if (this.haptics) {
+            this.vibrate().catch(() => hilog.warn(0, 'Fow', 'Record button haptics unavailable'));
+          }
           this.toggle();
         }),
       TapGesture().onAction(() => { if (!this.pending) this.hint(this.label()); })))

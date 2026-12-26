@@ -1,5 +1,6 @@
 import type { IConstellation, ISatellite, ISky } from '../core/Satellites';
 import { Localizer } from '../core/Localizer';
+import { numberText } from '../core/Numbers';
 import { constellations, skyProfile, visibleInSky } from '../core/Satellites';
 import { SheetHeading } from './SheetHeading';
 
@@ -261,15 +262,15 @@ export struct SatelliteChart {
       this.columnValue(sat.azimuth >= 0 && sat.azimuth <= 360 ? Math.round(sat.azimuth) + '°' : '', false)
       this.columnValue(sat.elevation >= 0 && sat.elevation <= 90 ? Math.round(sat.elevation) + '°' : '', false)
       if (this.hasSignalReadings) {
-        this.columnValue(sat.cn0 === undefined ? '' : sat.cn0.toFixed(1), false)
+        this.columnValue(sat.cn0 === undefined ? '' : numberText(sat.cn0, this.l10n.locale, 1), false)
       }
     }.width('100%').height(38).padding({ left: 22, right: 22 })
     .backgroundColor(this.selected === this.satelliteKey(sat) ? $r('app.color.soft') : Color.Transparent)
     .accessibilityGroup(true).accessibilitySelected(this.selected === this.satelliteKey(sat))
-    .accessibilityText(this.l10n.t('{0} 卫星 {1}', this.l10n.t(sat.constellation), sat.id) +
+    .accessibilityText(this.l10n.t('{0} 卫星 {1}', this.l10n.t(sat.constellation), String(sat.id)) +
       (sat.used === undefined ? this.l10n.t('，参与状态未知') : sat.used ? this.l10n.t('，参与定位') : this.l10n.t('，未参与')) +
       (visibleInSky(sat) ? this.l10n.t('，方位角 {0}°，仰角 {1}°', Math.round(sat.azimuth), Math.round(sat.elevation)) : '') +
-      (sat.cn0 === undefined ? '' : this.l10n.t('，载噪比 {0} dB-Hz', sat.cn0.toFixed(1))))
+      (sat.cn0 === undefined ? '' : this.l10n.t('，载噪比 {0} dB-Hz', numberText(sat.cn0, this.l10n.locale, 1))))
     .onClick(() => {
       if (!visibleInSky(sat)) return;
       this.selected = this.selected === this.satelliteKey(sat) ? '' : this.satelliteKey(sat);

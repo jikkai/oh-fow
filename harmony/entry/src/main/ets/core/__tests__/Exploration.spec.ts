@@ -18,8 +18,9 @@ test('every extreme locates a real explored cell, even if none occupies a boundi
     assert.ok(Math.abs(point.latitude - points[index].latitude) < 0.00005);
     assert.equal(reveal(blocks, new Map(), project(point)).area, 0);
   }
-  assert.match(coordinateText(bounds.south, true), /^\d+\.\d{6}° S$/);
-  assert.match(coordinateText(bounds.west, false), /° W$/);
+  assert.match(coordinateText(bounds.south, true, 'zh-CN'), /^\d+\.\d{6}° S$/);
+  assert.match(coordinateText(bounds.west, false, 'zh-CN'), /° W$/);
+  assert.match(coordinateText(bounds.east, false, 'de'), /^\d+,\d{6}° O$/);
 });
 
 test('the high and low bits of the last byte are distinct and empty bitmaps have no bounds', () => {

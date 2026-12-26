@@ -35,7 +35,8 @@ test('the three styles share the same level and settings describe the targets ac
   assert.equal(single.percent, magnified.percent);
   const next = ringProgress(area + 1000, session, magnified.mode);
   assert.equal(next.turns - magnified.turns, 0.25);
-  assert.match(ringScale(magnified.mode, 245, zh), /4000 m²/);
+  assert.match(ringScale(magnified.mode, 245, zh), /4,000 m²/);
+  assert.match(ringScale(magnified.mode, 245, new Localizer('de')), /4\.000 m²/);
   assert.match(ringScale(dots.mode, 245, zh), /400 m²/);
   assert.match(ringHint(area, session, magnified.mode, zh), /3,800 m²/);
 });

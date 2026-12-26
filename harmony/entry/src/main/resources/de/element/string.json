@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "location_reason", "value": "Dein Standort wird auf der Karte angezeigt. Während der Aufzeichnung lichtet sich der Nebel, wenn du dich bewegst." },
+    { "name": "background_reason", "value": "Bei laufender Aufzeichnung lichtet sich der Nebel auch bei gesperrtem Bildschirm oder wenn du zu einer anderen App wechselst." }
+  ]
+}

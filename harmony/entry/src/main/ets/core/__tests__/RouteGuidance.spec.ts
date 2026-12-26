@@ -2,7 +2,7 @@ import type { IPoint } from '../Fog';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { Localizer } from '../Localizer';
-import { RouteGuidance } from '../RouteGuidance';
+import { RouteGuidance, routeLength } from '../RouteGuidance';
 
 const zh = new Localizer('zh-CN');
 const point = (east: number, north = 0): IPoint => ({ longitude: east / 111195, latitude: north / 111195 });
@@ -31,6 +31,8 @@ test('the approach cue keeps a kilometre distance with its unit on narrow displa
   assert.equal(approach.state, '前往路线');
   assert.equal(approach.cue(zh), '向东北 1.51\u00a0km');
   assert.equal(approach.cue(new Localizer('en')), 'Head NE for 1.51\u00a0km');
+  assert.equal(approach.cue(new Localizer('de')), '1,51\u00a0km Richtung NO');
+  assert.equal(routeLength(1234500, 'de'), '1.234,50\u00a0km');
 });
 
 test('far approaches and noisy departures preserve progress until the user rejoins', () => {

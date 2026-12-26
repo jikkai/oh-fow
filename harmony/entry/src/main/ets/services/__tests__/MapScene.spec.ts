@@ -134,9 +134,10 @@ test('exploration uses corrected extreme points and viewport padding, and ignore
 test('changing languages updates the attached map without saving a new camera position', async t => {
   const { scene, controller, save } = await home(t);
   scene.setLanguage('zh-TW');
+  scene.setLanguage('de');
   scene.setLanguage('en');
   t.mock.timers.tick(1000);
-  assert.deepEqual(controller.setLanguage.mock.calls.map(call => call.arguments), [['zh-Hant'], ['en-Latn-US']]);
+  assert.deepEqual(controller.setLanguage.mock.calls.map(call => call.arguments), [['zh-Hant'], ['de'], ['en-Latn-US']]);
   assert.equal(save.mock.callCount(), 0);
 });
 

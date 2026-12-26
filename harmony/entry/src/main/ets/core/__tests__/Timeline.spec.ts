@@ -36,9 +36,10 @@ test('calendar groups same-day backups in time order, keeps all days of leap mon
 
 test('snapshot choices show the archive format even when the server omits the size', () => {
   const shot = file('same-time.vrss', '2026-01-20T19:00:00');
-  assert.equal(snapshotInfo({ ...shot, size: 0 }), 'VRSS');
-  assert.equal(snapshotInfo({ ...shot, size: 2621440 }), 'VRSS · 2.5 MB');
-  assert.equal(snapshotInfo({ ...shot, name: 'other.Fwss', size: 1536 }), 'FWSS · 1.5 KB');
+  assert.equal(snapshotInfo({ ...shot, size: 0 }, 'zh-CN'), 'VRSS');
+  assert.equal(snapshotInfo({ ...shot, size: 2621440 }, 'en'), 'VRSS · 2.5 MB');
+  assert.equal(snapshotInfo({ ...shot, size: 2621440 }, 'de'), 'VRSS · 2,5 MB');
+  assert.equal(snapshotInfo({ ...shot, name: 'other.Fwss', size: 1536 }, 'zh-CN'), 'FWSS · 1.5 KB');
 });
 
 test('arbitrary endpoints stay chronological across years and stepping cannot run past the current map', () => {

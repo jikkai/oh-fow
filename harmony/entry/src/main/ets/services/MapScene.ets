@@ -54,6 +54,7 @@ function logCameraFailure(stage: string, error: BusinessError): void {
 }
 
 function mapLanguage(locale: Locale): string {
+  if (locale === 'de') return 'de';
   if (locale === 'en') return 'en-Latn-US';
   return locale === 'zh-TW' ? 'zh-Hant' : 'zh-Hans';
 }

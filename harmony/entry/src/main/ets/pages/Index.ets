@@ -26,6 +26,7 @@ import { coordinateText } from '../core/Exploration';
 import { areaText, changeText, coverageText, duration, formatLevelPercent, level } from '../core/Fog';
 import { readRingMode, ringHint, ringProgress } from '../core/LevelProgress';
 import { Localizer, readLanguage } from '../core/Localizer';
+import { numberText, percentText } from '../core/Numbers';
 import { RecordingScreen } from '../core/RecordingScreen';
 import { RouteDraft } from '../core/Route';
 import { satelliteCount, signalStrength } from '../core/Satellites';
@@ -120,6 +121,7 @@ struct Index {
   @State wifi: IWifiRule = { enabled: false, networks: [] };
   @State wifiPaused: boolean = false;
   @State keepScreenOn: boolean = false;
+  @State recordHaptics: boolean = true;
   @State backgroundActive: boolean = false;
   @State warning: string = '';
   @State running: boolean = false;
@@ -193,6 +195,7 @@ struct Index {
     this.showCoverage = store.value('dockMetric') === 'coverage';
     this.ringMode = readRingMode(store.value('levelRing'));
     this.keepScreenOn = store.value('keepScreenOn') === '1';
+    this.recordHaptics = store.value('recordHaptics') !== '0';
     this.satelliteOnly = store.value('satelliteOnly') === '1';
     this.transit = store.value('transit') === '1';
     this.roadNames = store.value('roadNames') === '1';
@@ -319,6 +322,16 @@ struct Index {
       this.screen.update(enabled, this.foreground, this.recorder);
     } catch {
       this.toast(this.l10n.t('无法保存屏幕常亮设置。'));
+    }
+  }
+
+  private setRecordHaptics(enabled: boolean): void {
+    if (enabled === this.recordHaptics) return;
+    this.recordHaptics = enabled;
+    try {
+      this.store!.save('recordHaptics', enabled ? '1' : '0');
+    } catch {
+      this.toast(this.l10n.t('记录键触感设置仅本次生效。'));
     }
   }
 
@@ -1034,7 +1047,7 @@ struct Index {
   }
 
   private metric(coverage: boolean): string {
-    return coverage ? coverageText(this.area) : areaText(this.area);
+    return coverage ? coverageText(this.area, this.l10n.locale) : areaText(this.area, this.l10n.locale);
   }
 
   @Builder
@@ -1058,7 +1071,7 @@ struct Index {
   private summary() {
     Column({ space: 3 }) {
       Row({ space: 6 }) {
-        Text('Lv. ' + level(this.area).rank).fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+        Text('Lv. ' + numberText(level(this.area).rank, this.l10n.locale)).fontSize(18).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
         Blank()
         Text(this.l10n.t('探索详情')).fontSize(14).fontColor($r('app.color.blue'))
         SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(12).fontColor([$r('app.color.blue')])
@@ -1205,7 +1218,7 @@ struct Index {
         }.alignItems(HorizontalAlign.Start).layoutWeight(1)
       }.height(48).layoutWeight(1).padding({ left: 10 }).accessibilityGroup(true)
       .accessibilityText(this.l10n.t('{0}，等级 {1}，本级进度 {2}，{3} {4}', this.database, level(this.area).rank,
-        formatLevelPercent(level(this.area).percent), this.l10n.t(this.showCoverage ? '覆盖率' : '探索面积'),
+        formatLevelPercent(level(this.area).percent, this.l10n.locale), this.l10n.t(this.showCoverage ? '覆盖率' : '探索面积'),
         this.metric(this.showCoverage)) + (this.ringMode === '仅等级' ? '' : this.l10n.t('，') + this.ringDescription()))
       .accessibilityDescription(this.l10n.t('查看探索摘要、切换数据库或底栏指标'))
       .onClick(() => { this.showSignal = false; this.showSummary = !this.showSummary; })
@@ -1214,14 +1227,14 @@ struct Index {
         targetSpace: 18, width: 276, radius: 18, popupColor: $r('app.color.surface'),
         onStateChange: (event: PopupStateChangeParam) => { if (!event.isVisible) this.showSummary = false; }
       })
-      RecordButton({ running: this.running, paused: this.wifiPaused, pending: this.pending,
+      RecordButton({ running: this.running, paused: this.wifiPaused, pending: this.pending, haptics: this.recordHaptics,
         toggle: () => this.toggleRecord(false), confirmToggle: () => this.toggleRecord(true),
         hint: (text: string) => this.toast(text) })
       Row() {
         Row({ space: 4 }) {
           if (this.running) {
             Column({ space: 2 }) {
-              Text('+' + this.session.gained.toFixed(1) + ' m²').fontColor($r('app.color.blue'))
+              Text('+' + numberText(this.session.gained, this.l10n.locale, 1) + ' m²').fontColor($r('app.color.blue'))
                 .maxLines(1).minFontSize(9).maxFontSize(12)
               Text(duration(this.elapsed)).fontColor($r('app.color.ink')).fontWeight(FontWeight.Medium)
                 .maxLines(1).minFontSize(10).maxFontSize(15)
@@ -1237,7 +1250,7 @@ struct Index {
           })
         }.layoutWeight(1).height(46).justifyContent(FlexAlign.End).padding({ right: 2 })
         .accessibilityGroup(true).accessibilityText(this.signalDescription() + (this.running ?
-          this.l10n.t('，本次新增 {0} 平方米，记录时长 {1}', this.session.gained.toFixed(1), duration(this.elapsed)) : ''))
+          this.l10n.t('，本次新增 {0} 平方米，记录时长 {1}', numberText(this.session.gained, this.l10n.locale, 1), duration(this.elapsed)) : ''))
         .accessibilityDescription(this.l10n.t('查看定位精度、卫星信号和后台权限，切换记录模式'))
         .onClick(() => { this.showSignal = !this.showSignal; })
         Button({ type: ButtonType.Circle }) {
@@ -1393,19 +1406,19 @@ struct Index {
       Row({ space: 9 }) {
         SymbolGlyph(icon).fontSize(16).fontColor([$r('app.color.muted')])
         Text(this.l10n.t(label)).fontSize(14).fontColor($r('app.color.muted'))
-        Text(coordinateText(point(), latitude)).layoutWeight(1).fontFeature('tnum 1')
+        Text(coordinateText(point(), latitude, this.l10n.locale)).layoutWeight(1).fontFeature('tnum 1')
           .maxLines(1).minFontSize(11).maxFontSize(16).textAlign(TextAlign.End)
           .fontWeight(FontWeight.Medium).fontColor($r('app.color.ink'))
         SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(11).fontColor([$r('app.color.muted')])
       }.width('100%')
     }.height(44).width('100%').padding({ left: 4, right: 4 }).borderRadius(10).backgroundColor(Color.Transparent)
-    .accessibilityText(this.l10n.t('在地图上查看{0}点', this.l10n.t(label)) + '，' + coordinateText(point(), latitude))
+    .accessibilityText(this.l10n.t('在地图上查看{0}点', this.l10n.t(label)) + this.l10n.t('，') + coordinateText(point(), latitude, this.l10n.locale))
     .onClick(() => this.viewExploration(point()))
   }
 
   private exploredCells(): string {
     const count = this.statistics.count;
-    return this.l10n.t('已探索 {0} 格', count === 1 ? count : count.toLocaleString(this.l10n.locale));
+    return this.l10n.t('已探索 {0} 格', count);
   }
 
   @Builder
@@ -1452,7 +1465,7 @@ struct Index {
       Row({ space: 18 }) {
         LevelRing({ progress: ringProgress(this.area, this.session, this.ringMode), detail: true })
         Column({ space: 4 }) {
-          Text('Lv. ' + level(this.area).rank).fontSize(26).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+          Text('Lv. ' + numberText(level(this.area).rank, this.l10n.locale)).fontSize(26).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
           Text(this.l10n.t('再探索 {0} 升至 {1} 级', changeText(Math.ceil(level(this.area).remaining), this.l10n.locale), level(this.area).rank + 1))
             .maxLines(1).minFontSize(10).maxFontSize(14).fontColor($r('app.color.muted'))
           if (this.ringMode !== '仅等级') {
@@ -1561,22 +1574,23 @@ struct Index {
           Text('RTK').fontSize(13).fontColor($r('app.color.muted'))
         }
         Blank()
-        Text(fix() ? '±' + fix()!.precision : this.l10n.t('未定位')).fontFeature('tnum 1')
+        Text(fix() ? '±' + numberText(fix()!.precision, this.l10n.locale) + ' m' : this.l10n.t('未定位')).fontFeature('tnum 1')
           .fontColor(fix() ? $r('app.color.blue') : $r('app.color.muted'))
           .fontWeight(fix() ? FontWeight.Bold : FontWeight.Regular).maxLines(1)
           .minFontSize(12).maxFontSize(fix() ? 20 : 14).flexShrink(1)
       }.width('100%').height(25).accessibilityGroup(true)
       if (fix()) {
-        if (motionReadings(fix()!.point).length) {
+        if (motionReadings(fix()!.point, this.l10n.locale).length) {
           Row({ space: 8 }) {
-            ForEach(motionReadings(fix()!.point), (item: IMotionReading) => {
+            ForEach(motionReadings(fix()!.point, this.l10n.locale), (item: IMotionReading) => {
               this.reading(() => this.l10n.t(item.label), () => item.value)
             }, (item: IMotionReading) => item.label + item.value)
           }.width('100%')
         }
         Row({ space: 8 }) {
           Text(this.l10n.t('经度 / 纬度')).fontSize(13).fontColor($r('app.color.muted'))
-          Text(fix()!.point.longitude.toFixed(6) + ' / ' + fix()!.point.latitude.toFixed(6))
+          Text(numberText(fix()!.point.longitude, this.l10n.locale, 6) + ' / ' +
+            numberText(fix()!.point.latitude, this.l10n.locale, 6))
             .fontColor($r('app.color.ink')).layoutWeight(1).textAlign(TextAlign.End).fontFeature('tnum 1')
             .maxLines(1).minFontSize(11).maxFontSize(14)
         }.width('100%').accessibilityGroup(true)
@@ -1637,7 +1651,7 @@ struct Index {
             if (this.fixInterval) {
               this.reading(() => this.l10n.t('距上次打点'), () => this.fixInterval)
             }
-            this.reading(() => this.l10n.t('断轨次数'), () => String(this.breaks))
+            this.reading(() => this.l10n.t('断轨次数'), () => numberText(this.breaks, this.l10n.locale))
           }.width('100%')
         } else if (this.fixInterval) {
           Text(this.l10n.t('等待有效定位 · {0}', this.fixInterval)).width('100%').fontSize(14).fontColor($r('app.color.muted'))
@@ -1646,8 +1660,9 @@ struct Index {
         }
         if (this.samples > 0) {
           Row({ space: 8 }) {
-            this.reading(() => this.l10n.t('有效率'), () => (100 * this.accepted / this.samples).toFixed(1) + '%')
-            this.reading(() => this.l10n.t('过滤 / 总点数'), () => (this.samples - this.accepted) + ' / ' + this.samples)
+            this.reading(() => this.l10n.t('有效率'), () => percentText(100 * this.accepted / this.samples, this.l10n.locale, 1))
+            this.reading(() => this.l10n.t('过滤 / 总点数'), () => numberText(this.samples - this.accepted, this.l10n.locale) +
+              ' / ' + numberText(this.samples, this.l10n.locale))
             if (this.breaks) {
               this.reading(() => this.l10n.t('断轨总时长'), () => duration(this.gapTime))
             }
@@ -1809,6 +1824,7 @@ struct Index {
               appearance: this.appearance, ringMode: this.ringMode,
               rank: level(this.area).rank, activeStartRank: this.session.active ? this.session.startRank : undefined,
               wifi: this.wifi, satelliteOnly: this.satelliteOnly, keepScreenOn: this.keepScreenOn, active: this.running,
+              recordHaptics: this.recordHaptics, changeHaptics: (enabled: boolean) => this.setRecordHaptics(enabled),
               navigate: (page: string) => this.open(page),
               chooseLanguage: (language: Language) => this.selectLanguage(language),
               chooseAppearance: (mode: Appearance) => this.selectAppearance(mode),

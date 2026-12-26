@@ -90,7 +90,7 @@ export struct RoutePanel {
   private summary(): string {
     if (!this.route) return '';
     const time = routeTime(this.route.seconds, this.l10n);
-    return routeLength(this.route.meters) + (time ? ' · ' + time : '') +
+    return routeLength(this.route.meters, this.l10n.locale) + (time ? ' · ' + time : '') +
       (this.steps.length ? '' : ' · ' + this.l10n.t('{0} 点', this.count));
   }
 
@@ -159,9 +159,9 @@ export struct RoutePanel {
   }
 
   private progressText(info: IGuidance): string {
-    if (info.state === '已到达') return this.l10n.t('全程 {0}', routeLength(this.route!.meters));
+    if (info.state === '已到达') return this.l10n.t('全程 {0}', routeLength(this.route!.meters, this.l10n.locale));
     const time = routeTime(info.seconds, this.l10n);
-    return this.l10n.t('剩余 {0}', routeLength(info.meters)) + (time ? ' · ' + this.l10n.t('约 {0}', time) : '');
+    return this.l10n.t('剩余 {0}', routeLength(info.meters, this.l10n.locale)) + (time ? ' · ' + this.l10n.t('约 {0}', time) : '');
   }
 
   private instruction(info: IGuidance): string {
@@ -193,14 +193,14 @@ export struct RoutePanel {
             Row({ space: 12 }) {
               if (step.kind === '步行') {
                 SymbolGlyph($r('sys.symbol.figure_walk')).fontSize(17).fontColor([$r('app.color.muted')]).width(24)
-                Text(this.l10n.t('步行 {0}', routeLength(step.meters))).fontSize(14).fontColor($r('app.color.muted'))
+                Text(this.l10n.t('步行 {0}', routeLength(step.meters, this.l10n.locale))).fontSize(14).fontColor($r('app.color.muted'))
               } else {
                 SymbolGlyph($r('sys.symbol.bus_fill')).fontSize(20).fontColor([$r('app.color.blue')]).width(24)
                 Column({ space: 5 }) {
                   Row({ space: 8 }) {
                     Text(step.line || this.l10n.t('公交')).fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.blue'))
                       .layoutWeight(1)
-                    Text(step.stops ? this.l10n.t('{0} 站', step.stops) : routeLength(step.meters))
+                    Text(step.stops ? this.l10n.t('{0} 站', step.stops) : routeLength(step.meters, this.l10n.locale))
                       .fontSize(14).fontColor($r('app.color.muted'))
                   }.width('100%')
                   if (step.direction && !step.line?.includes(step.direction)) {

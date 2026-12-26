@@ -1,4 +1,5 @@
 import type { Locale } from './Localizer';
+import { numberText, percentText } from './Numbers';
 
 export interface IPoint {
   latitude: number;
@@ -181,25 +182,25 @@ export function level(area: number): ILevel {
   return { rank, percent: (area - start) * 100 / span, remaining: start + span - area };
 }
 
-export function formatLevelPercent(percent: number): string {
+export function formatLevelPercent(percent: number, locale: Locale): string {
   // Don't show the next milestone while the gold ring is still approaching it.
-  return Math.min(percent, Math.floor(percent) + 0.99, 99.99).toFixed(2) + '%';
+  return percentText(Math.min(percent, Math.floor(percent) + 0.99, 99.99), locale, 2);
 }
 
-export function areaText(area: number): string {
-  return (area / 1000000).toFixed(6) + ' km²';
+export function areaText(area: number, locale: Locale): string {
+  return numberText(area / 1000000, locale, 6) + ' km²';
 }
 
 export function changeText(area: number, locale: Locale): string {
-  return area < 1000000 ? Math.round(area).toLocaleString(locale) + ' m²' : areaText(area);
+  return area < 1000000 ? numberText(Math.round(area), locale) + ' m²' : areaText(area, locale);
 }
 
-export function coverageText(area: number): string {
-  if (!area) return '0%';
+export function coverageText(area: number, locale: Locale): string {
+  if (!area) return percentText(0, locale, 0);
   const percent = area * 100 / GLOBAL_AREA;
   // Even one cell near the Mercator limit must have non-zero coverage.
   const zeros = Math.max(0, Math.ceil(-Math.log10(percent)) - 1);
-  return percent.toFixed(Math.max(11, Math.min(14, zeros + 6))) + '%';
+  return percentText(percent, locale, Math.max(11, Math.min(14, zeros + 6)));
 }
 
 export function duration(ms: number): string {
