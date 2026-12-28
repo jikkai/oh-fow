@@ -437,10 +437,13 @@ export class MapScene {
     const transit = this.store.value('transit') === '1';
     const night = this.options.dayNightMode === mapCommon.DayNightMode.NIGHT;
     const native = this.nativeLines;
+    const boundaries = features.includes('boundaries');
+    const border: IMapPaint | undefined = boundaries && !this.satellite ?
+      { color: night ? '#BD9FB3' : '#896780', weight: 2 } : undefined;
     const rules: IMapRule[] = [
       { mapFeature: 'poi', visibility: false },
-      { mapFeature: 'administrative', options: 'geometry.fill', visibility: features.includes('boundaries') },
-      { mapFeature: 'administrative', options: 'geometry.stroke', visibility: features.includes('boundaries') },
+      { mapFeature: 'administrative', options: 'geometry.fill', visibility: boundaries, paint: border },
+      { mapFeature: 'administrative', options: 'geometry.stroke', visibility: boundaries, paint: border },
       { mapFeature: 'road', options: 'labels.text.fill', visibility: roads },
       { mapFeature: 'transit', visibility: transit }
     ];
@@ -469,7 +472,7 @@ export class MapScene {
     }
     if (!this.satellite) {
       const land = night ? '#314359' : '#E2EAF2';
-      const water = night ? '#154778' : '#73B6E9';
+      const water = night ? '#216696' : '#569BC6';
       rules.push({ mapFeature: 'landcover', options: 'geometry.fill', paint: { color: land } });
       rules.push({ mapFeature: 'landcover', options: 'labels.text.fill', visibility: false });
       rules.push({ mapFeature: 'landcover.natural', options: 'geometry.fill', paint: { color: land } });
@@ -477,7 +480,7 @@ export class MapScene {
       // distinct in the top-down view even with the uniform landcover fill.
       if (features.includes('buildings')) {
         rules.push({ mapFeature: 'landcover.human-made.building', options: 'geometry.fill',
-          paint: { color: night ? '#445870' : '#CCD6E2' }, visibility: true });
+          paint: { color: night ? '#5C7289' : '#ABB6C4' }, visibility: true });
       } else {
         rules.push({ mapFeature: 'landcover.human-made.building', visibility: false });
       }
@@ -485,7 +488,7 @@ export class MapScene {
         rules.push({ mapFeature: 'water', options: 'geometry.fill', paint: { color: water } });
       }
       if (features.includes('parks')) {
-        rules.push({ mapFeature: 'landcover.parkland', options: 'geometry.fill', paint: { color: night ? '#30584E' : '#C4E2CE' } });
+        rules.push({ mapFeature: 'landcover.parkland', options: 'geometry.fill', paint: { color: night ? '#397662' : '#91C3A2' } });
       }
     }
     this.controller?.setCustomMapStyle({ styleContent: JSON.stringify(rules) }).catch(() => this.update('底图样式暂不可用'));

@@ -640,10 +640,13 @@ test('appearance switches recolor the standard map without losing layers or chan
   const color = (style: IStyleRule[], feature: string, options: string) =>
     style.find(rule => rule.mapFeature === feature && rule.options === options)?.paint?.color;
   assert.notEqual(color(day, 'landcover', 'geometry.fill'), color(night, 'landcover', 'geometry.fill'));
+  assert.notEqual(color(day, 'administrative', 'geometry.stroke'), color(night, 'administrative', 'geometry.stroke'));
   assert.notEqual(color(day, 'transit', 'geometry.stroke'), color(night, 'transit', 'geometry.stroke'));
   scene.setSatellite(true);
   const hybrid = rules;
   assert.ok(!hybrid.some(rule => rule.mapFeature === 'landcover' || rule.mapFeature === 'water'));
+  assert.ok(!hybrid.some(rule => rule.mapFeature === 'administrative' && rule.options?.startsWith('geometry.') && rule.paint),
+    'satellite imagery keeps its native boundary style');
   for (const style of [day, night, hybrid]) {
     const roads = style.filter(rule => rule.mapFeature === 'road' || rule.mapFeature.startsWith('road.'));
     assert.equal(roads.find(rule => rule.options === 'labels.text.fill')?.visibility, false);
