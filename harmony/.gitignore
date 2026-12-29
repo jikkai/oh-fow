@@ -1,8 +1,6 @@
 .hvigor/
 oh_modules/
 build/
-artifacts/
-node_modules/
 .cxx/
 .preview/
 .clangd

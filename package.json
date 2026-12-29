@@ -1,0 +1,26 @@
+{
+  "name": "oh-fow",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --import ./harmony/scripts/register-arkts.mjs --test \"harmony/entry/src/main/ets/**/__tests__/*.spec.ts\"",
+    "build": "bash harmony/scripts/build.sh",
+    "release": "verso",
+    "pretest": "bash harmony/scripts/build-test-addon.sh",
+    "postinstall": "node harmony/scripts/prepare-ohpm.mjs"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "dependencies": {
+    "fflate": "0.8.4",
+    "js-md5": "0.11.0",
+    "sax": "1.8.1"
+  },
+  "devDependencies": {
+    "@amamo/verso": "1.4.0",
+    "@types/sax": "1.2.7"
+  }
+}

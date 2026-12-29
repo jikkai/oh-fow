@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 if [[ -n "${DEVECO_CLI_CLT_PATH:-}" ]]; then
   export DEVECO_SDK_HOME="${DEVECO_SDK_HOME:-$DEVECO_CLI_CLT_PATH/sdk}"
   export PATH="$DEVECO_CLI_CLT_PATH/bin:$DEVECO_CLI_CLT_PATH/tool/node/bin:$PATH"
@@ -13,6 +13,7 @@ fi
 if [[ package-lock.json -nt node_modules/.package-lock.json ]]; then
   npm ci --ignore-scripts --prefer-offline --no-audit
 fi
+cd harmony
 node scripts/prepare-ohpm.mjs
 ohpm install --all
 exec hvigorw --mode module -p product=default -p module=entry@default assembleHap --no-daemon "$@"

@@ -1,4 +1,4 @@
-name: HarmonyOS
+name: CI and release
 
 on:
   push:
@@ -14,9 +14,6 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: harmony
     steps:
       - uses: actions/checkout@v7
         with:
@@ -25,7 +22,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: harmony/package-lock.json
       - run: npm ci
       - run: npm test
 
@@ -34,9 +30,6 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || (github.ref_type == 'tag' && !github.event.deleted)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: harmony
     steps:
       - uses: actions/checkout@v7
         with:
@@ -45,7 +38,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: harmony/package-lock.json
       - run: npm ci
       - uses: actions/setup-java@v6
         with:
@@ -75,12 +67,12 @@ jobs:
         run: npm run build -- -p buildMode=release
       - name: Verify HAP and prepare release assets
         run: |
-          unzip -tqq entry/build/default/outputs/default/entry-default-unsigned.hap
+          unzip -tqq harmony/entry/build/default/outputs/default/entry-default-unsigned.hap
           node scripts/package-release.mjs
       - uses: actions/upload-artifact@v7
         with:
           name: oh-fow-hap
-          path: harmony/artifacts/
+          path: artifacts/
           if-no-files-found: error
 
   publish:

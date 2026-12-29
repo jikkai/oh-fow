@@ -1,0 +1,5 @@
+[workspaces]
+patterns = ["*", "harmony/entry"]
+
+[changelog]
+enabled = true

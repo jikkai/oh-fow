@@ -19,14 +19,29 @@ The [HarmonyOS client](harmony/README.md) runs on phones and tablets with API 26
 On macOS or Linux, you can run the host tests directly with Node.js 24, a C++17 compiler, and zlib development headers:
 
 ```sh
-cd harmony
 npm ci
 npm test
 ```
 
-Run `npm ci` in `harmony/` before opening it in DevEco Studio. Building a HAP requires HarmonyOS SDK 26. See [Building the HAP](harmony/README.md#building-the-hap) and [Publishing a Release](harmony/README.md#publishing-a-release).
+Run `npm ci` at the repository root before opening `harmony/` in DevEco Studio. [Building the HAP](harmony/README.md#building-the-hap) requires HarmonyOS SDK 26.
 
 Before submitting issues or code, remove any real coordinates, tracks, snapshots, server URLs, and signing materials. Use synthetic data when reproducing archive issues.
+
+## Publishing a Release
+
+To check the build without publishing, run [CI and release](https://github.com/jikkai/oh-fow/actions/workflows/ci.yml) manually from the Actions tab. Download the `oh-fow-hap` artifact to inspect the unsigned HAP, its gzip copy, SHA-256 checksums, and release notes. CI uses [Command Line Tools 26.0.0.851](https://github.com/chen-linkai/hmos-cli/releases/tag/v26.0.0.851) from a community mirror and checks the archive against the SHA-256 pinned in the workflow.
+
+The monorepo shares one version and one `vMAJOR.MINOR.PATCH` tag. Start from a clean, up-to-date `main` with tags fetched. From the repository root, preview the release with your target version in place of `1.0.1`.
+
+```sh
+npm ci
+npm run release -- doctor
+npm run release -- --dry-run --version 1.0.1
+```
+
+After reviewing the diff, run `npm run release -- --version 1.0.1 --yes` to publish. Verso updates the root `package.json`, the HarmonyOS app and its entry module together. It increments `versionCode`, writes the root `CHANGELOG.md` from Conventional Commits across the repository, and pushes the release commit and annotated tag together.
+
+The tag triggers tests and a release build. CI checks the tag against the root version, app, entry module, and packaged HAP before creating a GitHub Release. The notes include the matching changelog section, signing instructions, and checksums. Download the `.hap` directly or decompress the `.hap.gz` file before signing.
 
 ## License
 

@@ -3,18 +3,18 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { strFromU8, unzipSync } from 'fflate';
 
-const { app } = JSON.parse(readFileSync('AppScope/app.json5', 'utf8'));
-const entry = JSON.parse(readFileSync('entry/oh-package.json5', 'utf8'));
-const version = app.versionName;
+const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+const { app } = JSON.parse(readFileSync('harmony/AppScope/app.json5', 'utf8'));
+const entry = JSON.parse(readFileSync('harmony/entry/oh-package.json5', 'utf8'));
 const tag = `v${version}`;
-if (!/^\d+\.\d+\.\d+$/.test(version) || entry.version !== version) {
-  throw new Error('AppScope and entry must share a stable release version.');
+if (!/^\d+\.\d+\.\d+$/.test(version) || app.versionName !== version || entry.version !== version) {
+  throw new Error('The root package, HarmonyOS app and entry module must share a stable release version.');
 }
 if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== tag) {
   throw new Error(`Expected tag ${tag}, got ${process.env.GITHUB_REF_NAME}.`);
 }
 
-const hap = readFileSync('entry/build/default/outputs/default/entry-default-unsigned.hap');
+const hap = readFileSync('harmony/entry/build/default/outputs/default/entry-default-unsigned.hap');
 const files = unzipSync(hap);
 const manifest = JSON.parse(strFromU8(files['module.json']));
 if (manifest.app.versionName !== version || manifest.app.versionCode !== app.versionCode ||
