@@ -1,0 +1,118 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      fflate:
+        specifier: 0.8.4
+        version: 0.8.4
+      js-md5:
+        specifier: 0.11.0
+        version: 0.11.0
+      sax:
+        specifier: 1.8.1
+        version: 1.8.1
+    devDependencies:
+      '@amamo/verso':
+        specifier: 1.4.0
+        version: 1.4.0
+      '@types/sax':
+        specifier: 1.2.7
+        version: 1.2.7
+
+packages:
+
+  '@amamo/verso-darwin-arm64@1.4.0':
+    resolution: {integrity: sha512-RvpNN29r/U3K1drl/FPjN8VHm0dDA3d5GYzKkTzoKmIRkoKmItNo5NytwrlONXLOdNuh6YdA408TR7J1yE+KKA==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@amamo/verso-darwin-x64@1.4.0':
+    resolution: {integrity: sha512-D312d+Uf/pkH5PjvUH4VIrV8dNHF8JGcgga3NY5GRRKSyn38jx0/7bAPIhbw7XKt2M9D11oQMcodMxAVM5Dq4A==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@amamo/verso-linux-arm64@1.4.0':
+    resolution: {integrity: sha512-D+/+PjGpuoFnproj9gql+PBCGBQBcBhVd7qRpn2t4wI6y9hJTq0nIYLdIqOn0kwm9SDaGTT5CpmxSCQumS5eLA==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@amamo/verso-linux-x64@1.4.0':
+    resolution: {integrity: sha512-jNdIaEOygOHtRmjifg7hjB3t7dB8g4xYHRchCEWwVwPVsVKxJaVctFtcAfMKxwLSiqjLyh+4iRt+XnTzM52cqA==}
+    cpu: [x64]
+    os: [linux]
+
+  '@amamo/verso-win32-x64@1.4.0':
+    resolution: {integrity: sha512-4bwQHn5TnSqYzJDwUxAIu3b6fc7x5+diFcCVrNd1SK3trKjHQyfXwH1SLdMASUSxGwygzlNpjhLqv3w6mkfBsA==}
+    cpu: [x64]
+    os: [win32]
+
+  '@amamo/verso@1.4.0':
+    resolution: {integrity: sha512-C+5Jqe0snUS6SGo6t48BBpFFSdIL+NcoNqnqxHqdk14S580/9XCMHkUtfHFHpRLX9+YsSEOlMitTXrBX+ZS3Ag==}
+    engines: {node: '>=22.18.0'}
+    hasBin: true
+
+  '@types/node@26.6.12':
+    resolution: {integrity: sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg==}
+
+  '@types/sax@1.2.7':
+    resolution: {integrity: sha512-rO73L89PJxeYM3s3pPPjiPgVVcymqU490g0YO5n5By0k2Erzj6tay/4lr1CHAAU4JyOWd1rpQ8bCf6cZfHU96A==}
+
+  fflate@0.8.4:
+    resolution: {integrity: sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ==}
+
+  js-md5@0.11.0:
+    resolution: {integrity: sha512-/H/cS7fFxJvOy/oIlkEdfWBOxggi8MQ24rZWUFCOfNYV0Y5E3hepUacQ0kbpdmsItul7l9gfiHa04hZnZR+osA==}
+
+  sax@1.8.1:
+    resolution: {integrity: sha512-eeTfYeNqx5qwVmnVcjreqzKR0tI7o/eTIKSEUjD3Wwje1jnjM0tJSvt4uCgn3HuXbBe7gC58sGhMklF6uCSOpQ==}
+    engines: {node: '>=11.0.0'}
+
+  undici-types@8.9.0:
+    resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
+
+snapshots:
+
+  '@amamo/verso-darwin-arm64@1.4.0':
+    optional: true
+
+  '@amamo/verso-darwin-x64@1.4.0':
+    optional: true
+
+  '@amamo/verso-linux-arm64@1.4.0':
+    optional: true
+
+  '@amamo/verso-linux-x64@1.4.0':
+    optional: true
+
+  '@amamo/verso-win32-x64@1.4.0':
+    optional: true
+
+  '@amamo/verso@1.4.0':
+    optionalDependencies:
+      '@amamo/verso-darwin-arm64': 1.4.0
+      '@amamo/verso-darwin-x64': 1.4.0
+      '@amamo/verso-linux-arm64': 1.4.0
+      '@amamo/verso-linux-x64': 1.4.0
+      '@amamo/verso-win32-x64': 1.4.0
+
+  '@types/node@26.6.12':
+    dependencies:
+      undici-types: 8.9.0
+
+  '@types/sax@1.2.7':
+    dependencies:
+      '@types/node': 26.6.12
+
+  fflate@0.8.4: {}
+
+  js-md5@0.11.0: {}
+
+  sax@1.8.1: {}
+
+  undici-types@8.9.0: {}
