@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { strFromU8, unzipSync } from 'fflate';
 
-const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+const { version, dependencies } = JSON.parse(readFileSync('package.json', 'utf8'));
 const { app } = JSON.parse(readFileSync('harmony/AppScope/app.json5', 'utf8'));
 const entry = JSON.parse(readFileSync('harmony/entry/oh-package.json5', 'utf8'));
 const tag = `v${version}`;
@@ -24,6 +24,15 @@ if (manifest.app.versionName !== version || manifest.app.versionCode !== app.ver
 }
 for (const path of ['ets/modules.abc', 'libs/arm64-v8a/libmist.so', 'resources/rawfile/third-party-licenses.json']) {
   if (!files[path]?.length) throw new Error(`Missing or empty HAP entry: ${path}`);
+}
+
+// An unresolved runtime import still appears in pkgContextInfo.json. Check
+// the package record emitted by the Ark compiler for each bundled npm module.
+const bytecode = Buffer.from(files['ets/modules.abc']);
+for (const name of Object.keys(entry.dependencies)) {
+  if (Object.hasOwn(dependencies, name) && !bytecode.includes(`pkgName@${name}\0`)) {
+    throw new Error(`Missing compiled npm package in the HAP: ${name}`);
+  }
 }
 
 const name = `OH-FOW-${tag}-unsigned.hap`;

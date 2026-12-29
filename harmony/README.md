@@ -195,7 +195,9 @@ Whenever a valid fix adds new exploration cells, modified 64 × 64 bitmap blocks
 
 ## Development
 
-Run npm commands from the repository root. Other paths and commands in this section are relative to `harmony/`. Run `npm ci` before opening `harmony/` in DevEco Studio for the first time and after dependency updates. Host tests and device builds use the same versions of fflate, js-md5, and sax from the [root lockfile](../package-lock.json). The npm postinstall script creates their local OHPM manifests. If install scripts are disabled, run `node scripts/prepare-ohpm.mjs` before syncing in DevEco Studio. The command-line build runs that step automatically.
+Run npm commands from the repository root. Other paths and commands in this section are relative to `harmony/`. Run `npm ci` before opening `harmony/` in DevEco Studio for the first time and after dependency updates.
+
+The postinstall script copies fflate, js-md5, and sax from the root installation into `harmony/node_modules/` and creates their OHPM manifests. Hvigor needs these files inside the HarmonyOS project to include their bytecode in the HAP. The [root lockfile](../package-lock.json) pins the versions for both host tests and device builds. If install scripts are disabled, run `node scripts/prepare-ohpm.mjs` from `harmony/` before syncing in DevEco Studio. The command-line build runs that step automatically.
 
 ### Host Tests
 
