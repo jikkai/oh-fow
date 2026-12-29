@@ -218,6 +218,8 @@ npm run build
 
 The default installation path is `/Applications/DevEco-Studio.app/Contents`. Set `DEVECO_STUDIO_HOME` to the corresponding `Contents` directory for a custom location, or set `DEVECO_SDK_HOME` for a separate SDK path. The first build requires internet access to install OHPM dependencies.
 
+On Ubuntu, install JDK 21 and `libgl1`, then set `DEVECO_CLI_CLT_PATH` to the extracted `command-line-tools` directory containing `bin/` and `sdk/`. To reproduce the release build, run `npm run build -- -p buildMode=release`.
+
 Without local configuration, the default bundle name is `me.asaki.ohfow`, producing `entry/build/default/outputs/default/entry-default-unsigned.hap`. This package verifies compilation and packaging without online map services configured.
 
 ### Map Kit and Device Signing
@@ -228,6 +230,22 @@ Without local configuration, the default bundle name is `me.asaki.ohfow`, produc
 4. Re-run `npm run build`. The signed package is written to `entry/build/default/outputs/default/entry-default-signed.hap`. Verify basemaps, route planning, foreground/background recording, and tapping the notification to return to the map on a physical device.
 
 Both local JSON files are gitignored. Hvigor injects the bundle name and `client_id` into the build manifests without modifying tracked source files. Changing the bundle name uses a separate app sandbox; export any exploration data you want to keep before switching signatures or uninstalling.
+
+### Publishing a Release
+
+To check the build without publishing, run [HarmonyOS](https://github.com/jikkai/oh-fow/actions/workflows/harmony.yml) manually from the Actions tab. Download the `oh-fow-hap` artifact to inspect the unsigned HAP, its gzip copy, SHA-256 checksums, and release notes. CI uses [Command Line Tools 26.0.0.851](https://github.com/chen-linkai/hmos-cli/releases/tag/v26.0.0.851) from a community mirror and checks the archive against the SHA-256 pinned in the workflow.
+
+To publish, start from a clean, up-to-date `main` with tags fetched. From `harmony/`, replace `1.0.1` with the next stable version and preview the change.
+
+```sh
+npm ci
+npm run release -- doctor
+npm run release -- --dry-run --version 1.0.1
+```
+
+After reviewing the diff, run `npm run release -- --version 1.0.1 --yes` to publish. Verso updates the app and entry versions, increments `versionCode`, writes `CHANGELOG.md` from Conventional Commits, and pushes the release commit and annotated tag together.
+
+Pushing a `vMAJOR.MINOR.PATCH` tag triggers tests and a release build. CI checks the tag against the app, entry module, and packaged HAP before creating a GitHub Release. The notes include the matching changelog section, signing instructions, and checksums. Download the `.hap` directly or decompress the `.hap.gz` file before signing.
 
 ### Land Mask and Dependencies
 

@@ -6,7 +6,7 @@ Open **Explore** to see how many cells you’ve visited and what share of the wo
 
 Add a [home screen widget](harmony/README.md#home-screen-widgets) to see today's gains and recording status. When you finish recording, the [session summary](harmony/README.md#recording-alerts-and-session-summary) zooms in on the streets you explored for the first time.
 
-A [HarmonyOS client for phones and tablets](harmony/README.md) is currently available. Run `npm ci` in `harmony/` before opening it in DevEco Studio.
+The [HarmonyOS client](harmony/README.md) runs on phones and tablets with API 26 or later. Each tagged [release](https://github.com/jikkai/oh-fow/releases) includes an **unsigned HAP**. Sign it for your device before installing. Local recording works without Map Kit. For online basemaps and route planning, [build with your own Map Kit configuration](harmony/README.md#map-kit-and-device-signing).
 
 ## Data and Migration
 
@@ -24,7 +24,7 @@ npm ci
 npm test
 ```
 
-Building a HAP requires HarmonyOS SDK 26. The public source builds an unsigned package out of the box. Installing on a physical device requires your own signing configuration, and online basemaps and route planning require enabling Map Kit for your own app. See [Build, Map Kit, and Signing](harmony/README.md#development) for details.
+Run `npm ci` in `harmony/` before opening it in DevEco Studio. Building a HAP requires HarmonyOS SDK 26. See [Building the HAP](harmony/README.md#building-the-hap) and [Publishing a Release](harmony/README.md#publishing-a-release).
 
 Before submitting issues or code, remove any real coordinates, tracks, snapshots, server URLs, and signing materials. Use synthetic data when reproducing archive issues.
 

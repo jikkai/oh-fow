@@ -1,9 +1,11 @@
-name: HarmonyOS host tests
+name: HarmonyOS
 
 on:
   push:
     branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -26,3 +28,78 @@ jobs:
           cache-dependency-path: harmony/package-lock.json
       - run: npm ci
       - run: npm test
+
+  build:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' || (github.ref_type == 'tag' && !github.event.deleted)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: harmony
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: harmony/package-lock.json
+      - run: npm ci
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install HarmonyOS Command Line Tools
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: 26.0.0.851
+          SHA256: ab604bd92721d5cbcafd154e6461d46b9f1b105e7b89eab04a9d046681198082
+        run: |
+          if ! dpkg -s libgl1 >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y libgl1
+          fi
+          archive="commandline-tools-linux-x64-$VERSION.zip"
+          gh release download "v$VERSION" --repo chen-linkai/hmos-cli --pattern "$archive.0?"
+          cat "$archive.00" "$archive.01" > "$archive"
+          echo "$SHA256  $archive" | sha256sum --check
+          rm "$archive.00" "$archive.01"
+          unzip -q "$archive"
+          rm "$archive"
+      - name: Build unsigned release HAP
+        env:
+          DEVECO_CLI_CLT_PATH: ${{ runner.temp }}/command-line-tools
+        run: npm run build -- -p buildMode=release
+      - name: Verify HAP and prepare release assets
+        run: |
+          unzip -tqq entry/build/default/outputs/default/entry-default-unsigned.hap
+          node scripts/package-release.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: oh-fow-hap
+          path: harmony/artifacts/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: oh-fow-hap
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          hap="OH-FOW-$GITHUB_REF_NAME-unsigned.hap"
+          sha256sum --check SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" "$hap" "$hap.gz" SHA256SUMS.txt \
+            --verify-tag --title "OH FOW $GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md
