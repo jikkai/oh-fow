@@ -1,0 +1,18 @@
+{
+  "forms": [{
+    "name": "Exploration",
+    "displayName": "$string:exploration_card",
+    "description": "$string:exploration_card_desc",
+    "src": "./ets/widget/ExplorationCard.ets",
+    "uiSyntax": "arkts",
+    "window": { "designWidth": 720, "autoDesignWidth": true },
+    "colorMode": "auto",
+    "isDynamic": true,
+    "isDefault": true,
+    "updateEnabled": true,
+    "scheduledUpdateTime": "00:00",
+    "updateDuration": 0,
+    "defaultDimension": "2*2",
+    "supportDimensions": ["2*2", "2*4"]
+  }]
+}

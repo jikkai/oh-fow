@@ -41,6 +41,13 @@
       "skills": [{ "entities": ["entity.system.home"], "actions": ["ohos.want.action.home"] }]
     }],
     "extensionAbilities": [{
+      "name": "ExplorationFormAbility",
+      "srcEntry": "./ets/entryability/ExplorationFormAbility.ets",
+      "type": "form",
+      "label": "$string:exploration_card",
+      "description": "$string:exploration_card_desc",
+      "metadata": [{ "name": "ohos.extension.form", "resource": "$profile:form_config" }]
+    }, {
       "name": "BackupAbility",
       "srcEntry": "./ets/entryability/BackupAbility.ets",
       "type": "workScheduler",

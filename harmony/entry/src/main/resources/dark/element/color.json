@@ -43,6 +43,30 @@
     {
       "name": "separator",
       "value": "#2D3A4D"
+    },
+    {
+      "name": "widget_start",
+      "value": "#0B2040"
+    },
+    {
+      "name": "widget_end",
+      "value": "#123F78"
+    },
+    {
+      "name": "widget_label",
+      "value": "#A4C9F9"
+    },
+    {
+      "name": "widget_track",
+      "value": "#345988"
+    },
+    {
+      "name": "widget_live",
+      "value": "#72E2BD"
+    },
+    {
+      "name": "widget_live_surface",
+      "value": "#19464C"
     }
   ]
 }

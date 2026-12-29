@@ -7,6 +7,7 @@ import type { Language } from '../core/Localizer';
 import type { IMapLayout } from '../core/MapLayout';
 import type { UnitSystem } from '../core/Measurements';
 import type { IStyle } from '../core/Mist';
+import type { HealthStatus, IReminders, RecordingEvent, Reminder } from '../core/RecordingHealth';
 import type { IRoute } from '../core/Route';
 import type { IGuidance } from '../core/RouteGuidance';
 import type { ISky } from '../core/Satellites';
@@ -14,7 +15,7 @@ import type { IHistorySelection } from '../core/Timeline';
 import type { IMotionReading, IProviderFix } from '../core/Tracking';
 import type { Movement, TrackMode } from '../core/Trail';
 import type { IWifiRule } from '../core/WifiRule';
-import type { IGap } from '../services/Recorder';
+import type { IGap, IRecordingResult } from '../services/Recorder';
 import type { IRestore, ISession } from '../services/Storage';
 import { ConfigurationConstant } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
@@ -31,15 +32,18 @@ import { Localizer, readLanguage } from '../core/Localizer';
 import { mapLayout } from '../core/MapLayout';
 import { readUnits } from '../core/Measurements';
 import { numberText, percentText } from '../core/Numbers';
+import { reminders } from '../core/RecordingHealth';
 import { RecordingScreen } from '../core/RecordingScreen';
 import { RouteDraft } from '../core/Route';
 import { satelliteCount, signalStrength } from '../core/Satellites';
 import { shotDate } from '../core/Timeline';
 import { displayable, dockAccuracy, locationSignal, motionReadings } from '../core/Tracking';
 import { Backup } from '../services/Backup';
-import { MilestoneHaptics } from '../services/Haptics';
+import { CardUpdates, openCards } from '../services/CardUpdates';
+import { RecordingHaptics } from '../services/Haptics';
 import { MapScene } from '../services/MapScene';
 import { Recorder } from '../services/Recorder';
+import { allowAlerts, RecordingAlerts } from '../services/RecordingAlerts';
 import { SkyMonitor } from '../services/SkyMonitor';
 import { emptySession, Storage } from '../services/Storage';
 import { DatabasesPage } from './DatabasesPage';
@@ -55,6 +59,7 @@ import { OpenSourceLicenses } from './OpenSourceLicenses';
 import { RecordButton } from './RecordButton';
 import { RoutePanel } from './RoutePanel';
 import { SatelliteChart } from './SatelliteChart';
+import { SessionSummary } from './SessionSummary';
 import { SettingsPage } from './SettingsPage';
 import { Vault, VaultState, VAULT_PAGES } from './Vault';
 import { WifiSettings } from './WifiSettings';
@@ -68,6 +73,7 @@ type Insight = '探索' | '定位';
 struct Index {
   @StorageProp('systemLanguage') @Watch('systemLanguageChanged') systemLanguage: string = '';
   @StorageLink('fowLanguage') @Watch('languageChanged') l10n: Localizer = new Localizer();
+  @StorageLink('fowCardAction') @Watch('handleCardAction') cardAction: string = '';
   @StorageLink('foreground') @Watch('foregroundChanged') foreground: boolean = true;
   @StorageLink('statusBarHeight') @Watch('resize') top: number = 0;
   @StorageLink('safeLeft') @Watch('resize') safeLeft: number = 0;
@@ -133,7 +139,17 @@ struct Index {
   @State keepScreenOn: boolean = false;
   @State recordHaptics: boolean = true;
   @State milestoneEnabled: boolean = false;
-  private milestoneHaptics = new MilestoneHaptics();
+  private pulses = new RecordingHaptics();
+  private result?: IRecordingResult;
+  @State showingResult: boolean = false;
+  private cards = new CardUpdates();
+  private alerts = new RecordingAlerts();
+  private noticeTimer = -1;
+  @State reminderOptions: IReminders = reminders('');
+  @State askingAlerts: boolean = false;
+  @State health: HealthStatus = '未记录';
+  @State healthNotice: string = '';
+  @State stillPrompt: boolean = false;
   @State backgroundActive: boolean = false;
   @State warning: string = '';
   @State running: boolean = false;
@@ -188,6 +204,7 @@ struct Index {
   }
 
   private languageChanged(): void {
+    this.refreshCard();
     this.scene?.setLanguage(this.l10n.locale);
     this.refreshSignal();
   }
@@ -232,6 +249,7 @@ struct Index {
     if (appearance !== this.appearance && !this.applyAppearance(appearance)) this.toast(this.l10n.t('无法应用外观设置。'));
     this.showCoverage = store.value('dockMetric') === 'coverage';
     this.ringMode = readRingMode(store.value('levelRing'));
+    this.reminderOptions = reminders(store.value('reminders'));
     this.milestoneEnabled = store.value('milestoneHaptics') === '1';
     this.keepScreenOn = store.value('keepScreenOn') === '1';
     this.recordHaptics = store.value('recordHaptics') !== '0';
@@ -243,7 +261,9 @@ struct Index {
     this.ready = true;
     this.systemBars(true);
     this.foregroundChanged();
+    let ticks = 0;
     this.timer = setInterval(() => {
+      if (++ticks % 60 === 0) this.refreshCard();
       if (this.foreground && this.recorder?.running) this.elapsed = this.recorder.elapsed();
       // A stalled provider emits no callback to expire the last accuracy.
       if (this.foreground && (this.insightsVisible || (this.mapVisible && !this.editing))) {
@@ -278,11 +298,14 @@ struct Index {
     const recorder = new Recorder(this.ctx, store, (point?: IFix) => {
       if (this.store === store) this.sync(point);
     });
-    this.milestoneHaptics.clear();
+    this.pulses.clear();
+    recorder.onHealth = (event: RecordingEvent) => {
+      if (this.ready && this.recorder === recorder) this.recordingFeedback(event);
+    };
     recorder.onExplored = (area: number, session: ISession, delta: number) => {
       if (!this.ready || this.recorder !== recorder || !this.milestoneEnabled) return;
       const count = milestoneCount(this.ringMode, area, session, delta);
-      if (count > 0) this.milestoneHaptics.enqueue(count);
+      if (count > 0) this.pulses.enqueue(count);
     };
     this.wifi = recorder.rule;
     return recorder;
@@ -314,7 +337,9 @@ struct Index {
 
   aboutToDisappear(): void {
     this.ready = false;
-    this.milestoneHaptics.clear();
+    clearTimeout(this.noticeTimer);
+    this.alerts.update(this.ctx);
+    this.pulses.clear();
     this.screen.update(this.keepScreenOn, false);
     this.mapReady = false;
     this.preview++;
@@ -403,6 +428,73 @@ struct Index {
     }
   }
 
+  private setReminder(key: Reminder, enabled: boolean): void {
+    if (!this.store || this.reminderOptions[key] === enabled) return;
+    if (key === 'notify' && enabled) {
+      if (this.askingAlerts) return;
+      this.askingAlerts = true;
+      allowAlerts(this.ctx).then((allowed: boolean) => {
+        if (!this.ready) return;
+        if (allowed) this.saveReminder('notify', true);
+        else {
+          this.reminderOptions = reminders(JSON.stringify(this.reminderOptions));
+          this.toast(this.l10n.t('请在系统设置中允许通知。'));
+        }
+      }).finally(() => { this.askingAlerts = false; })
+        .catch(() => hilog.warn(0, 'Fow', 'Cannot enable reminders'));
+    } else this.saveReminder(key, enabled);
+  }
+
+  private saveReminder(key: Reminder, enabled: boolean): void {
+    const next = reminders(JSON.stringify(this.reminderOptions));
+    next[key] = enabled;
+    try {
+      this.store!.save('reminders', JSON.stringify(next));
+      this.reminderOptions = next;
+    } catch {
+      this.reminderOptions = reminders(JSON.stringify(this.reminderOptions));
+      this.toast(this.l10n.t('无法保存提醒设置。'));
+      return;
+    }
+    if (!enabled) {
+      if (key === 'fixHaptics') this.pulses.cancelFix();
+      if (key === 'stationary') this.dismissStill();
+      if (key === 'anomaly') this.healthNotice = '';
+      if (key !== 'fixHaptics') this.alerts.update(this.ctx);
+    }
+  }
+
+  private dismissStill(): void {
+    this.stillPrompt = false;
+    if (this.recorder) this.recorder.health.stationary = false;
+  }
+
+  private recordingFeedback(event: RecordingEvent): void {
+    clearTimeout(this.noticeTimer);
+    this.healthNotice = '';
+    const options = this.reminderOptions;
+    const fix = event === 'first' || event === 'recovered';
+    const anomaly = event === 'lost' || event === 'suspended' || event === 'interrupted';
+    this.stillPrompt = event === 'stationary' && options.stationary;
+    if (fix && options.fixHaptics) this.pulses.fix(event === 'recovered');
+    if (event === 'interrupted' || !this.recorder?.running) this.pulses.clear();
+    const message = event === 'first' ? '已获得有效定位' : event === 'recovered' ? '定位已恢复' :
+      event === 'lost' ? '暂时没有有效定位，正在等待恢复。' : event === 'suspended' ?
+      '系统已暂停后台定位，恢复后从新位置继续。' : event === 'interrupted' ? '上次记录已中断' : '';
+    if (!this.foreground && options.notify && (this.stillPrompt || (anomaly && options.anomaly))) {
+      this.alerts.update(this.ctx, this.l10n.t(this.stillPrompt ? '长时间静止' : '记录异常'),
+        this.l10n.t(this.stillPrompt ? '已静止 30 分钟，是否继续记录？' : message));
+    } else {
+      this.alerts.update(this.ctx);
+    }
+    if (this.foreground && message && (fix || (anomaly && options.anomaly && event !== 'interrupted'))) {
+      if (this.mapVisible && !this.showPanel) {
+        this.healthNotice = message;
+        this.noticeTimer = setTimeout(() => { this.healthNotice = ''; }, fix ? 2500 : 6000);
+      } else this.toast(this.l10n.t(message));
+    }
+  }
+
   private setKeepScreenOn(enabled: boolean): void {
     if (enabled === this.keepScreenOn) return;
     try {
@@ -419,7 +511,7 @@ struct Index {
     try {
       this.store.save('milestoneHaptics', enabled ? '1' : '0');
       this.milestoneEnabled = enabled;
-      if (!enabled) this.milestoneHaptics.clear();
+      if (!enabled) this.pulses.cancelMilestones();
     } catch {
       this.toast(this.l10n.t('无法保存里程碑设置。'));
     }
@@ -470,8 +562,10 @@ struct Index {
     this.mapVisibility();
     if (!this.recorder || !this.store) return;
     if (this.foreground) {
+      this.alerts.update(this.ctx);
       this.recorder.checkBackgroundTask().catch(() => hilog.warn(0, 'Fow', 'Cannot query location task state'));
       this.sync();
+      this.handleCardAction();
       this.autoBackup();
     } else if (!this.recorder.background) {
       this.recorder.interrupt('仅前台记录，离开应用后已中断。');
@@ -525,7 +619,9 @@ struct Index {
   }
 
   private sync(point?: IFix): void {
-    if (!this.ready || !this.store || !this.recorder || !this.foreground) return;
+    if (!this.ready || !this.store || !this.recorder) return;
+    this.refreshCard();
+    if (!this.foreground) return;
     const recorder = this.recorder;
     this.screen.update(this.keepScreenOn, this.foreground, recorder);
     const added = this.area < this.store.area;
@@ -538,10 +634,11 @@ struct Index {
     this.session = this.store.session;
     this.elapsed = recorder.elapsed();
     this.running = recorder.running;
+    this.health = recorder.health.status;
+    this.stillPrompt = this.reminderOptions.stationary && recorder.health.stationary;
     this.precise = recorder.precise();
     this.allowed = recorder.allowed();
     this.locationOn = recorder.enabled();
-    const weak = recorder.waitingTooLong(Date.now());
     const changedWifi = this.wifiPaused !== recorder.wifiPaused;
     this.wifiPaused = recorder.wifiPaused;
     this.backgroundActive = recorder.background && !recorder.suspended;
@@ -552,9 +649,7 @@ struct Index {
       else if (!recorder.suspended) this.toast(this.l10n.t('已恢复记录'));
     }
     this.refreshSignal();
-    this.warning = this.wifiPaused ? '' : recorder.suspended ? '系统已暂停后台定位，恢复后从新位置继续。' :
-      weak ? '正在等待精准定位，恢复后从新位置继续。' :
-      (this.running && !recorder.background ? '仅在前台记录，离开应用后会中断。' : '');
+    this.warning = this.running && !recorder.suspended && !recorder.background ? '仅在前台记录，离开应用后会中断。' : '';
     this.scene?.refresh();
     // Guidance can use a live preview even when recording filters reject it for fog clearing.
     const location = point ?? (this.guidance && recorder.running ? recorder.lastPoint : undefined);
@@ -606,10 +701,12 @@ struct Index {
   private async run(action: string): Promise<void> {
     const recorder = this.recorder!;
     if (action === 'stop' || action === 'endGuidance') {
-      await recorder.stop();
+      const result = await recorder.stop();
+      if (!this.ready || this.recorder !== recorder) return;
       if (action === 'endGuidance') this.returnToPlan();
       this.mapVisibility();
-      this.toast(this.l10n.t('已保存，本次新增 {0}', this.l10n.units.change(this.store!.session.gained)));
+      this.result = result;
+      this.showingResult = true;
       this.autoBackup();
     } else if (action === 'settings') {
       await recorder.settings();
@@ -634,6 +731,7 @@ struct Index {
         }
       }
       await recorder.start();
+      this.alerts.update(this.ctx);
       this.hiddenMarker = false;
       if (!recorder.wifiPaused) this.scene!.track(true);
       else this.toast(this.l10n.t('已连接指定 Wi-Fi，离开后自动记录'));
@@ -704,7 +802,36 @@ struct Index {
     })).catch(() => hilog.warn(0, 'Fow', 'Cannot set system bar contrast'));
   }
 
+  private refreshCard(): void {
+    if (this.ready && this.store && this.recorder) {
+      this.cards.refresh(this.ctx, this.store, this.recorder.health.status, this.l10n);
+    }
+  }
+
+  private handleCardAction(): void {
+    if (!this.ready || !this.foreground || !this.cardAction) return;
+    const action = this.cardAction;
+    this.cardAction = '';
+    // Allow Navigation to mount on cold launch. A stale or external Want must
+    // never start, stop or discard a session without user confirmation.
+    setTimeout(() => {
+      if (!this.ready || !this.foreground || this.pending || this.showingResult || this.vault.busy || this.editing ||
+        this.planning || this.draft || (this.session.active && !this.running)) return;
+      if (action === 'record' && !this.session.active) {
+        this.toggleRecord(true);
+      } else {
+        const tab: Insight = action === 'explore' ? '探索' : '定位';
+        if (this.page === '探索与定位') this.showInsight(tab);
+        else this.openInsights(tab);
+      }
+    }, 0);
+  }
+
   private open(page: string): void {
+    if (page === '桌面卡片') {
+      try { openCards(this.ctx); } catch { this.toast(this.l10n.t('请长按桌面应用图标添加卡片。')); }
+      return;
+    }
     this.showPanel = false;
     this.paths.pushPath({ name: page });
   }
@@ -1238,6 +1365,7 @@ struct Index {
     const background = this.wifiPaused ? this.l10n.t('Wi-Fi 已暂停记录') : this.running ? (this.backgroundActive ? this.l10n.t('后台记录已开启') : this.l10n.t('后台记录未开启')) :
       this.allowed ? this.l10n.t('后台定位已授权') : this.l10n.t('后台定位未授权');
     const parts = [this.l10n.t(this.satelliteOnly ? '仅卫星定位' : '综合定位')];
+    if (this.session.active) parts.unshift(this.l10n.t(this.health));
     if (this.dockPrecision) parts.push(this.dockPrecision);
     parts.push(this.l10n.t(this.signalQuality), background, this.l10n.t('{0}记录模式', this.l10n.t(this.trackMode)));
     if (this.trackMode === '自动' && this.dockPrecision) parts.push(this.l10n.t(this.movement));
@@ -1268,6 +1396,10 @@ struct Index {
   private signalSummary() {
     Column() {
       Column() {
+        if (this.session.active) {
+          Text(this.l10n.t(this.health)).width('100%').fontSize(14).fontWeight(FontWeight.Medium)
+            .fontColor(this.health === '记录正常' ? $r('app.color.blue') : $r('app.color.warning'))
+        }
         Row({ space: 8 }) {
           Column({ space: 1 }) {
             Text(this.dockPrecision || (this.locationOn && !this.precise ? this.l10n.t('未授权') : this.l10n.t(this.signalQuality)))
@@ -1345,9 +1477,10 @@ struct Index {
         hint: (text: string) => this.toast(text) })
       Row() {
         Row({ space: 4 }) {
-          if (this.running) {
+          if (this.session.active) {
             Column({ space: 2 }) {
-              Text('+' + this.l10n.units.smallArea(this.session.gained, 1)).fontColor($r('app.color.blue'))
+              Text(this.health === '记录正常' ? '+' + this.l10n.units.smallArea(this.session.gained, 1) : this.l10n.t(this.health))
+                .fontColor(this.health === '记录正常' ? $r('app.color.blue') : $r('app.color.warning'))
                 .maxLines(1).minFontSize(9).maxFontSize(12)
               Text(duration(this.elapsed)).fontColor($r('app.color.ink')).fontWeight(FontWeight.Medium)
                 .maxLines(1).minFontSize(10).maxFontSize(15)
@@ -1513,7 +1646,7 @@ struct Index {
     if (mode === this.ringMode) return;
     try {
       this.store!.save('levelRing', mode);
-      this.milestoneHaptics.clear();
+      this.pulses.clear();
       this.ringMode = mode;
     } catch { this.toast(this.l10n.t('无法保存进度环样式。')); }
   }
@@ -1681,10 +1814,8 @@ struct Index {
   }
 
   private recordingStatus(): string {
-    if (!this.running) return this.l10n.t('已中断');
-    if (this.wifiPaused) return this.l10n.t('Wi-Fi 暂停');
-    if (this.systemPaused) return this.l10n.t('系统暂停');
-    return this.backgroundActive ? this.l10n.t('后台运行中') : this.l10n.t('仅限前台');
+    if (this.health !== '记录正常') return this.l10n.t(this.health);
+    return this.l10n.t(this.health) + ' · ' + this.l10n.t(this.backgroundActive ? '后台运行中' : '仅限前台');
   }
 
   private fixTime(stamp: number = this.lastFix): string {
@@ -1776,8 +1907,8 @@ struct Index {
             .maxLines(1).minFontSize(12).maxFontSize(16).flexShrink(1).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
           Blank()
           if (this.running || this.session.active) {
-            Text(this.recordingStatus()).fontSize(13).fontWeight(FontWeight.Medium)
-              .fontColor(this.backgroundActive ? $r('app.color.blue') : $r('app.color.warning'))
+            Text(this.recordingStatus()).fontSize(13).fontWeight(FontWeight.Medium).flexShrink(1)
+              .fontColor(this.health === '记录正常' && this.backgroundActive ? $r('app.color.blue') : $r('app.color.warning'))
           }
           Text(duration(this.elapsed)).fontWeight(FontWeight.Medium).fontSize(14).fontColor($r('app.color.muted'))
         }.width('100%')
@@ -1976,6 +2107,8 @@ struct Index {
               trackMode: this.trackMode, chooseTrackMode: (mode: TrackMode) => this.selectMode(mode),
               rank: level(this.area).rank, activeStartRank: this.session.active ? this.session.startRank : undefined,
               wifi: this.wifi, satelliteOnly: this.satelliteOnly, keepScreenOn: this.keepScreenOn, active: this.running,
+              reminders: this.reminderOptions, askingAlerts: this.askingAlerts,
+              changeReminder: (key: Reminder, enabled: boolean) => this.setReminder(key, enabled),
               recordHaptics: this.recordHaptics, changeHaptics: (enabled: boolean) => this.setRecordHaptics(enabled),
               milestoneEnabled: this.milestoneEnabled, changeMilestone: (enabled: boolean) => this.setMilestoneHaptics(enabled),
               navigate: (page: string) => this.open(page),
@@ -2024,14 +2157,38 @@ struct Index {
       LoadingProgress().width(40).height(40).color($r('app.color.blue'))
     } else if (this.vault.busy) {
       ProgressNotice({ label: this.vault.busy })
-    } else if (this.mapVisible && !this.editing && !this.showPanel && (this.warning || this.status || this.cameraWarning)) {
-      Text(this.l10n.t(this.warning || this.status || '暂时无法保存地图视野')).fontSize(14).lineHeight(21).fontColor($r('app.color.warning'))
-        .padding(12).backgroundColor($r('app.color.amber')).borderRadius(16)
+    } else if (this.mapVisible && !this.editing && !this.showPanel && this.stillPrompt) {
+      Column({ space: 10 }) {
+        Text(this.l10n.t('已静止 30 分钟，是否继续记录？')).fontSize(15).fontColor($r('app.color.ink'))
+        Row({ space: 12 }) {
+          Button(this.l10n.t('结束记录')).layoutWeight(1).backgroundColor($r('app.color.canvas'))
+            .fontColor($r('app.color.red')).onClick(() => this.toggleRecord(true))
+          Button(this.l10n.t('继续记录')).layoutWeight(1).backgroundColor($r('app.color.blue'))
+            .onClick(() => this.dismissStill())
+        }.width('100%')
+      }.padding(14).backgroundColor($r('app.color.surface')).borderRadius(18)
+      .constraintSize({ maxWidth: 440 }).shadow({ radius: 14, color: '#20112338', offsetY: 3 })
+      .position({ top: this.getUIContext().px2vp(this.top) + 8,
+        left: this.getUIContext().px2vp(this.safeLeft) + (this.split() ? this.layout.dockWidth : 0) + 14,
+        right: this.getUIContext().px2vp(this.safeRight) + 14 })
+    } else if (this.mapVisible && !this.editing && !this.showPanel && (this.healthNotice || this.warning || this.status || this.cameraWarning)) {
+      Text(this.l10n.t(this.healthNotice || this.warning || this.status || '暂时无法保存地图视野')).fontSize(14).lineHeight(21)
+        .fontColor(this.healthNotice && this.health === '记录正常' ? $r('app.color.blue') : $r('app.color.warning'))
+        .padding(12).backgroundColor(this.healthNotice && this.health === '记录正常' ? $r('app.color.soft') : $r('app.color.amber'))
+        .borderRadius(16)
         .position({ top: this.getUIContext().px2vp(this.top) + 8,
           left: this.getUIContext().px2vp(this.safeLeft) + (this.split() ? this.layout.dockWidth : 0) + 14,
           right: this.getUIContext().px2vp(this.safeRight) + 14 })
-        .hitTestBehavior(this.warning ? HitTestMode.Default : HitTestMode.None)
-        .onClick(() => { if (this.warning) this.openInsights('定位'); })
+        .hitTestBehavior(this.healthNotice || this.warning ? HitTestMode.Default : HitTestMode.None)
+        .onClick(() => { if (this.healthNotice || this.warning) this.openInsights('定位'); })
+    }
+  }
+
+  @Builder
+  private sessionSummary() {
+    if (this.result) {
+      SessionSummary({ result: this.result, store: this.store!, dark: this.dark(), ringMode: this.ringMode,
+        close: () => { this.showingResult = false; } })
     }
   }
 
@@ -2052,6 +2209,12 @@ struct Index {
       }
       this.feedback()
     }.height('100%').width('100%').backgroundColor($r('app.color.canvas'))
+    .bindSheet(this.showingResult, this.sessionSummary(), {
+      preferType: SheetType.BOTTOM, height: SheetSize.FIT_CONTENT, showClose: false,
+      backgroundColor: $r('app.color.surface'),
+      onWillDisappear: () => { this.showingResult = false; },
+      onDisappear: () => { this.result = undefined; }
+    })
     .onSizeChange((_: SizeOptions, size: SizeOptions) => {
       this.windowWidth = Number(size.width);
       this.windowHeight = Number(size.height);

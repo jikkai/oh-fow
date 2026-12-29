@@ -1,6 +1,9 @@
 {
   "string": [
     { "name": "location_reason", "value": "Show your position on the map and clear fog as you move while recording." },
-    { "name": "background_reason", "value": "Keep clearing fog while recording when you lock the screen or switch apps." }
+    { "name": "background_reason", "value": "Keep clearing fog while recording when you lock the screen or switch apps." },
+    { "name": "exploration_card", "value": "Today's exploration" },
+    { "name": "exploration_card_desc", "value": "See today's new area and level progress, and open recording controls." },
+    { "name": "open_exploration", "value": "Open OH FOW" }
   ]
 }

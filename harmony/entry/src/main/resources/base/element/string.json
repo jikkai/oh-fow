@@ -1,6 +1,9 @@
 {
   "string": [
     { "name": "location_reason", "value": "在地图上显示你的位置，记录时消除走过区域的迷雾。" },
-    { "name": "background_reason", "value": "开始记录后，锁屏或切换应用时继续消除走过区域的迷雾。" }
+    { "name": "background_reason", "value": "开始记录后，锁屏或切换应用时继续消除走过区域的迷雾。" },
+    { "name": "exploration_card", "value": "今日探索" },
+    { "name": "exploration_card_desc", "value": "查看今日新增面积和等级进度，快速进入记录。" },
+    { "name": "open_exploration", "value": "打开 OH FOW" }
   ]
 }

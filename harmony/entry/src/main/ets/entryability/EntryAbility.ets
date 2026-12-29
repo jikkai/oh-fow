@@ -1,10 +1,25 @@
-import type { Configuration } from '@kit.AbilityKit';
+import type { Configuration, Want } from '@kit.AbilityKit';
 import { ConfigurationConstant, UIAbility } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 export default class EntryAbility extends UIAbility {
+  onCreate(want: Want): void {
+    this.handleWidget(want);
+  }
+
+  onNewWant(want: Want): void {
+    this.handleWidget(want);
+  }
+
+  private handleWidget(want: Want): void {
+    const action = want.parameters?.['fowAction'];
+    if (action === 'record' || action === 'status' || action === 'explore') {
+      AppStorage.setOrCreate('fowCardAction', action.toString());
+    }
+  }
+
   onConfigurationUpdate(config: Configuration): void {
     const language = config.locale?.toString() ?? config.language;
     if (language) AppStorage.setOrCreate('systemLanguage', language);

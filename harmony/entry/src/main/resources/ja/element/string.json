@@ -1,6 +1,9 @@
 {
   "string": [
     { "name": "location_reason", "value": "地図に現在地を表示し、記録中に通った場所の霧を晴らします。" },
-    { "name": "background_reason", "value": "記録中は画面をロックしたり他のアプリに切り替えたりしても霧を晴らし続けます。" }
+    { "name": "background_reason", "value": "記録中は画面をロックしたり他のアプリに切り替えたりしても霧を晴らし続けます。" },
+    { "name": "exploration_card", "value": "今日の探索" },
+    { "name": "exploration_card_desc", "value": "今日の新規探索面積とレベルの進捗を確認し、記録を開始できます。" },
+    { "name": "open_exploration", "value": "OH FOWを開く" }
   ]
 }

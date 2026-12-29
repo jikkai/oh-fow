@@ -1,5 +1,6 @@
 import type { common, Permissions } from '@kit.AbilityKit';
 import type { IFix } from '../core/Fog';
+import type { RecordingEvent } from '../core/RecordingHealth';
 import type { IRecordingState } from '../core/RecordingScreen';
 import type { Movement, TrackMode } from '../core/Trail';
 import type { IWifiRule } from '../core/WifiRule';
@@ -8,7 +9,8 @@ import { abilityAccessCtrl, wantAgent } from '@kit.AbilityKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { geoLocationManager } from '@kit.LocationKit';
 import { level } from '../core/Fog';
-import { GAP_MS, Trail } from '../core/Trail';
+import { RecordingHealth } from '../core/RecordingHealth';
+import { Trail } from '../core/Trail';
 import { displayable } from '../core/Tracking';
 import { wifiRule } from '../core/WifiRule';
 import { emptySession } from './Storage';
@@ -17,6 +19,12 @@ import { WifiMonitor } from './WifiMonitor';
 const APPROX: Permissions = 'ohos.permission.APPROXIMATELY_LOCATION';
 const PRECISE: Permissions = 'ohos.permission.LOCATION';
 const BACKGROUND: Permissions = 'ohos.permission.LOCATION_IN_BACKGROUND';
+
+export interface IRecordingResult {
+  session: ISession;
+  area: number;
+  footprint: Map<number, Uint8Array>;
+}
 
 export interface IGap {
   from: IFix;
@@ -58,7 +66,8 @@ export class Recorder implements IRecordingState {
   lastFix = 0;
   breaks = 0;
   filtered = '';
-  private lastGood = 0;
+  readonly health = new RecordingHealth();
+  onHealth: (event: RecordingEvent) => void = () => {};
   samples = 0;
   accepted = 0;
   gapTime = 0;
@@ -71,6 +80,7 @@ export class Recorder implements IRecordingState {
   constructor(context: common.UIAbilityContext, store: Storage, changed: (point?: IFix) => void) {
     this.context = context;
     this.store = store;
+    if (store.session.active) this.health.end(true);
     this.changed = changed;
     this.rule = wifiRule(store.value('wifiStop'));
     this.satelliteOnly = store.value('satelliteOnly') === '1';
@@ -177,7 +187,7 @@ export class Recorder implements IRecordingState {
   }
 
   waitingTooLong(now: number): boolean {
-    return this.running && !this.suspended && now - (this.lastGood || this.anchor) > GAP_MS;
+    return this.running && !this.suspended && this.health.overdue(now);
   }
 
   private sessionAt(now: number, active: boolean): ISession {
@@ -214,7 +224,6 @@ export class Recorder implements IRecordingState {
       this.resumeTime = now;
       this.systemPaused = false;
       this.wifiPaused = false;
-      this.lastGood = 0;
       this.lastPoint = undefined;
       geoLocationManager.on('locationChange', {
         interval: 1, locationScenario: geoLocationManager.UserActivityScenario.SPORT
@@ -235,14 +244,17 @@ export class Recorder implements IRecordingState {
       }, new Map<number, Uint8Array>(), this.store.area);
       this.anchor = now;
       this.running = true;
+      this.health.start(now, this.lastFix > 0);
       this.timer = setInterval(() => {
         this.wifi.check(true);
         if (!this.precise() || !this.enabled() || (this.background && !this.allowed())) {
           this.interrupt('定位服务或授权已关闭。');
-        } else if (this.waitingTooLong(Date.now())) {
-          // Keep the anchor for stationary drift and slow network updates.
-          // The timestamp check in Trail prevents linking across a gap.
-          this.changed();
+        } else {
+          const event = this.health.check(Date.now());
+          if (event) {
+            this.onHealth(event);
+            this.changed();
+          }
         }
       }, 5000);
       this.wifi.watch(this.rule);
@@ -261,6 +273,7 @@ export class Recorder implements IRecordingState {
     this.samples++;
     if (this.trail.rejection) this.filtered = this.trail.rejection;
     if (!delta) {
+      if (this.trail.confirmingNetwork) this.health.confirmingNetwork();
       if (displayable(point, now) && (!this.lastPoint || point.time > this.lastPoint.time)) {
         this.lastPoint = point;
         if (!this.acceptedPoint && (this.satelliteOnly || point.source === '网络' || point.source === '室内')) {
@@ -279,7 +292,6 @@ export class Recorder implements IRecordingState {
     this.acceptedPoint = point;
     this.accepted += this.trail.confirmedPair ? 2 : 1;
     this.lastFix = point.time;
-    this.lastGood = now;
     this.lastPoint = point;
     if (delta.changed.size || now - this.anchor >= 15000) {
       const previousArea = this.store.area;
@@ -293,10 +305,18 @@ export class Recorder implements IRecordingState {
         this.interrupt('无法保存本机进度，请检查存储空间。', false);
         return;
       }
+      this.acceptedHealth(point, now);
       if (delta.area > 0) this.onExplored(previousArea, previousSession, delta.area);
+    } else {
+      this.acceptedHealth(point, now);
     }
     this.changed(point);
   };
+
+  private acceptedHealth(point: IFix, now: number): void {
+    const event = this.health.accept(point, now);
+    if (event) this.onHealth(event);
+  }
 
   private ownsTask(id: number): boolean {
     return this.running && this.background && (this.taskId === undefined || this.taskId === id);
@@ -359,7 +379,14 @@ export class Recorder implements IRecordingState {
     }
     this.lastPoint = undefined;
     this.acceptedPoint = undefined;
-    this.lastGood = 0;
+    if (this.suspended) {
+      const status = this.health.status;
+      const event = this.health.pause(this.wifiPaused);
+      if (this.health.status !== status) this.onHealth(event);
+    } else {
+      this.health.resume(now);
+      this.onHealth('clear');
+    }
     this.changed();
   }
 
@@ -385,9 +412,10 @@ export class Recorder implements IRecordingState {
       } catch { /* Leave the last successfully committed session intact. */ }
     }
     this.release().then(() => this.changed()).catch(() => this.changed());
+    this.onHealth('interrupted');
   }
 
-  async stop(): Promise<void> {
+  async stop(): Promise<IRecordingResult> {
     const old = this.store.session;
     const last: ISession = this.running ? this.sessionAt(Date.now(), false) : {
       active: false, started: old.started, saved: old.saved, elapsed: old.elapsed, gained: old.gained,
@@ -396,14 +424,21 @@ export class Recorder implements IRecordingState {
       lastFix: old.lastFix, breaks: old.breaks, filtered: old.filtered
     };
     await this.release();
+    // Persisting the end of a session detaches its bitmap. Keep it alive only
+    // for the sheet, and never present a result on a failed commit.
+    const footprint = this.store.highlights;
     this.store.persist(last, new Map<number, Uint8Array>(), this.store.area);
     this.error = '';
+    this.health.end(false);
+    this.onHealth('clear');
     this.changed();
+    return { session: last, area: this.store.area, footprint };
   }
 
   async release(): Promise<void> {
     this.watchMap(false);
     this.running = false;
+    this.health.end(this.store.session.active);
     this.wifi.stop();
     this.gaps = [];
     this.acceptedPoint = undefined;

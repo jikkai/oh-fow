@@ -15,7 +15,7 @@ import { map, mapCommon } from '@kit.MapKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { mapLineStyles, mapPreferences, POOR_ACCURACY } from '../core/Appearance';
 import { bearing } from '../core/Bearing';
-import { blockView, changeView } from '../core/Comparison';
+import { blockView, changeView, SessionFrame } from '../core/Comparison';
 import { coordinate, distance, origin, project, WORLD } from '../core/Fog';
 import { fogAlpha } from '../core/Mist';
 import { FollowCamera, followZoom } from '../core/Tracking';
@@ -61,6 +61,10 @@ function mapLanguage(locale: Locale): string {
 
 export class MapScene {
   private comparison?: IComparison;
+  private session?: SessionFrame;
+  private sessionWidth = 320;
+  private sessionHeight = 208;
+  private sessionLoaded = false;
   private phase: MapPhase = '差异';
   private filter: ChangeFilter = '全部';
   private empty: Bitmap = new Map();
@@ -107,7 +111,8 @@ export class MapScene {
   onCameraWarning: (visible: boolean) => void = () => {};
 
   constructor(context: common.UIAbilityContext, store: Storage, bottom: number, dark: boolean, locale: Locale,
-    update: (status: string) => void, toggle: () => void, onFollow: (active: boolean) => void, loaded: () => void, comparison?: IComparison) {
+    update: (status: string) => void, toggle: () => void, onFollow: (active: boolean) => void, loaded: () => void,
+    preview?: IComparison | SessionFrame) {
     this.loaded = loaded;
     this.toggle = toggle;
     this.onFollow = onFollow;
@@ -117,12 +122,13 @@ export class MapScene {
       try { this.settings = mapPreferences(JSON.parse(saved) as IMapPreferences); }
       catch { hilog.warn(0, 'Fow', 'Unreadable map preferences'); }
     }
-    this.comparison = comparison;
+    if (preview instanceof SessionFrame) this.session = preview;
+    else this.comparison = preview;
     this.context = context;
     this.update = (message: string) => {
       if (!this.closed) update(message);
     };
-    const view = comparison ? changeView(comparison, '全部') : undefined;
+    const view = this.comparison ? changeView(this.comparison, '全部') : this.session?.view();
     this.options = {
       language: mapLanguage(locale),
       scaleUnit: store.value('units') === 'imperial' ? mapCommon.ScaleUnit.IMPERIAL_UNIT : mapCommon.ScaleUnit.METRIC_UNIT,
@@ -131,7 +137,7 @@ export class MapScene {
       position: view ? { target: view.target, zoom: view.zoom } : this.initialCamera(),
       scrollGesturesEnabled: true, zoomGesturesEnabled: true,
       zoomControlsEnabled: false, tiltGesturesEnabled: false, rotateGesturesEnabled: false,
-      myLocationControlsEnabled: false, scaleControlsEnabled: !comparison && this.settings.enabled.includes('scale'),
+      myLocationControlsEnabled: false, scaleControlsEnabled: !this.comparison && this.settings.enabled.includes('scale'),
       compassControlsEnabled: false,
       maxZoom: 19, sphereEnabled: false, padding: { bottom }, logoScale: 0.8
     };
@@ -158,7 +164,7 @@ export class MapScene {
   }
 
   private queueCamera(): void {
-    if (!this.controller || this.closed || this.comparison) return;
+    if (!this.controller || this.closed || this.comparison || this.session) return;
     let value: string;
     try {
       value = JSON.stringify(cameraView(this.controller.getCameraPosition()));
@@ -234,6 +240,7 @@ export class MapScene {
       return;
     }
     this.controller = controller;
+    this.sessionLoaded = false;
     controller.setLogoPadding({ left: (this.options.padding!.left ?? 0) + 40, bottom: this.options.padding!.bottom });
     this.restoreLayers();
     const events = controller.getEventManager();
@@ -248,7 +255,12 @@ export class MapScene {
         reapplyHybrid = false;
         if (this.satellite) this.restoreLayers();
       }
-      if (this.comparison) this.fitChanges();
+      if (this.session && !this.sessionLoaded) {
+        this.sessionLoaded = true;
+        if (!this.framing) this.fitChanges();
+      } else if (this.comparison) {
+        this.fitChanges();
+      }
     });
     events.on('mapClick', (point: mapCommon.LatLng) => {
       if (this.controller !== controller) return;
@@ -522,6 +534,14 @@ export class MapScene {
     // A slow render from another library must never appear over the new one.
     this.fog?.destroy();
     if (!this.controller) return;
+    if (this.session) {
+      // Show only this trip's gains over readable streets. The home map's
+      // opacity and live highlight preference are independent of the recap.
+      const cells = this.session.footprint;
+      this.fog = new MistLayer(this.context, this.controller, () => cells, this.store.style, () => 46, () => cells);
+      this.fog.move();
+      return;
+    }
     if (this.comparison) {
       this.fog = new MistLayer(this.context, this.controller, () => this.phase === '之前' ? this.comparison!.start :
         this.phase === '之后' ? this.comparison!.end : this.comparison!.union, this.store.style, this.fogOpacity,
@@ -562,14 +582,28 @@ export class MapScene {
     if (changed) this.fitChanges();
   }
 
+  fitSession(width?: number, height?: number): void {
+    if (!this.session) return;
+    if (width !== undefined && height !== undefined) {
+      if (!(width > 0 && height > 0)) return;
+      this.sessionWidth = width;
+      this.sessionHeight = height;
+      if (!this.sessionLoaded) return;
+    }
+    this.fitChanges();
+  }
+
   private fitChanges(): void {
-    if (!this.comparison || !this.controller) return;
-    const view = changeView(this.comparison, this.filter);
+    if (!this.controller) return;
+    const view = this.comparison ? changeView(this.comparison, this.filter) :
+      this.session?.view(this.sessionWidth, this.sessionHeight);
     if (!view) return;
     const request = ++this.framing;
     this.corrected(view.target).then((point: mapCommon.LatLng) => {
       if (request === this.framing) this.controller?.moveCamera(map.newLatLng(point, view.zoom));
-    }).catch(() => this.update('无法定位差异区域，请手动移动地图。'));
+    }).catch(() => {
+      if (request === this.framing) this.update(this.session ? '无法定位新增区域，请手动移动地图。' : '无法定位差异区域，请手动移动地图。');
+    });
   }
 
   private invalidate(keys: number[]): void {

@@ -4,6 +4,8 @@ OH FOW is an open-source, Fog of World-like personal exploration map app. Once y
 
 Open **Explore** to see how many cells you’ve visited and what share of the world map you’ve covered. You can view all your travels on the map or jump to the northernmost, southernmost, westernmost, or easternmost cell you’ve visited.
 
+Add a [home screen widget](harmony/README.md#home-screen-widgets) to see today's gains and recording status. When you finish recording, the [session summary](harmony/README.md#recording-alerts-and-session-summary) zooms in on the streets you explored for the first time.
+
 A [HarmonyOS client for phones and tablets](harmony/README.md) is currently available. Run `npm ci` in `harmony/` before opening it in DevEco Studio.
 
 ## Data and Migration

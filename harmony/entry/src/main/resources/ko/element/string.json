@@ -1,6 +1,9 @@
 {
   "string": [
     { "name": "location_reason", "value": "지도에 현재 위치를 표시하고 기록 중에 지나간 곳의 안개를 걷어 냅니다." },
-    { "name": "background_reason", "value": "기록 중 화면을 잠그거나 다른 앱으로 전환해도 안개를 계속 걷어 냅니다." }
+    { "name": "background_reason", "value": "기록 중 화면을 잠그거나 다른 앱으로 전환해도 안개를 계속 걷어 냅니다." },
+    { "name": "exploration_card", "value": "오늘의 탐험" },
+    { "name": "exploration_card_desc", "value": "오늘 새로 탐험한 면적과 레벨 진행도를 보고 기록 화면을 엽니다." },
+    { "name": "open_exploration", "value": "OH FOW 열기" }
   ]
 }

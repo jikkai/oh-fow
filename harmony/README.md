@@ -9,8 +9,9 @@ Built with ArkTS, ArkUI, and C++ for HarmonyOS 26 phones and tablets. No account
 | Section | Options |
 | --- | --- |
 | General | Language, units, appearance |
-| Map & exploration | Map enhancements, bottom bar metric, level progress ring, milestone haptics |
+| Map & exploration | Map enhancements, home screen widgets, bottom bar metric, level progress ring, milestone haptics |
 | Location & recording | Recording mode, satellite only, Wi-Fi auto-pause, keep screen on during recording, record button haptics |
+| Recording alerts | Recording issues, location haptics, inactivity reminder, background alerts |
 | Data management | Databases, archives & backups |
 | App information | Data & privacy, about |
 
@@ -44,6 +45,25 @@ Built with ArkTS, ArkUI, and C++ for HarmonyOS 26 phones and tablets. No account
 - Water enhancement, administrative boundaries, and satellite roads are on by default. Buildings and green space enhancement are off by default.
 - In **Settings → Map enhancements**, you can adjust **Freeways and expressways**, **National roads**, **Provincial roads**, and **Rail** independently. All four enhancements are on by default. Turn one off to restore the original map style for that category. These preferences apply to all databases on this device. Use **Map & fog → Rail** to show or hide rail lines.
 - Freeways and expressways appear in orange, national roads in pale gold, and provincial roads in blue-gray. Local streets retain their original colors. Railway tracks have a dark blue outline on the light map and a cyan outline on dark and satellite maps. Subway lines keep their individual colors.
+
+## Recording Alerts and Session Summary
+
+The dock shows when the app is waiting for a fix, the signal is weak, or recording has paused. Tap the signal indicator or an alert to check the latest fix, acceptance rate, and gaps. Once tracking recovers, the dock shows the area gained during this session again.
+
+Under **Settings → Recording alerts**, the first three options are on by default.
+
+- **Recording issues** warns you when the system pauses location updates or more than 15 seconds pass without a valid fix. The app checks every five seconds and allows up to 30 seconds for network or indoor fixes. Wi-Fi auto-pause does not trigger a warning.
+- **Location haptics** gives one tap for the first valid fix and two when tracking recovers, including on familiar paths. You can adjust record button and milestone haptics separately.
+- **Inactivity reminder** asks whether to continue after 30 minutes of reliable fixes in the same place. Recording continues if you ignore the prompt. Moving outside the accuracy radius, losing the fix, or pausing resets the timer.
+- **Background alerts** is off by default. Enabling it requests notification permission. Recording issues and inactivity share one temporary notification that clears on recovery, on returning to the app, or after about a minute.
+
+After you save a recording, **This exploration** shows the area gained, elapsed time, fix acceptance rate, any gaps, and level progress. The map fits the newly explored cells and highlights them in gold. After panning or zooming, tap the upper-right target to fit them again. The main map keeps its own viewport and highlight settings. If you gained no area, the summary distinguishes revisiting known ground from receiving no valid fixes. Closing the summary releases the session map. **Explore** retains the last session's statistics.
+
+## Home Screen Widgets
+
+Open **Settings → Map & exploration → Home screen widgets** or hold the app icon on the home screen to add **Today's exploration**. The 2×2 widget shows today's new area, level progress, and recording status for the active database. The 2×4 widget also shows total explored area. Tap the figures to open **Explore**. Tap **Start recording** to confirm in the app or tap the recording status to see location details.
+
+Each database counts new area by local calendar day from the time you install a version with widgets. Only newly explored cells from recording count. Imports, manual drawing, and repeat visits do not add to the daily total. Replacing a database's contents resets its counter. The app requests a refresh on status changes and about once a minute as you gain area. The system schedules the actual update. Widgets follow the app's language and units and receive no database names, coordinates, or tracks.
 
 ## Satellites and Recording Quality
 
@@ -88,7 +108,7 @@ During brief weak-signal intervals or dropped reports, long-distance segments ar
 
 ## Background Recording
 
-Once background location is granted, starting a recording requests a HarmonyOS continuous location task. Tapping the system notification returns to the map, and ending the session removes the notification along with the task. The app follows the [background task development guidelines](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/bgtask-design-formula/) and uses system notification copy without sending extra notifications. Foreground-only recording does not request a continuous task.
+Once background location is granted, starting a recording requests a HarmonyOS continuous location task. Tapping the system notification returns to the map, and ending the session removes the notification along with the task. This [system task notification](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/bgtask-design-formula/) is independent of the optional background alerts. Foreground-only recording does not request a continuous task.
 
 The system may freeze background location when the device stays [stationary for an extended period](https://developer.huawei.com/consumer/cn/doc/harmonyOS-faqs/faqs-background-tasks-13/). Upon receiving a [continuous task pause event](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/js-apis-resourceschedule-backgroundtaskmanager/), the app saves progress and pauses the timer. Once reactivated, recording resumes from the next valid fix, ignores buffered fixes from the pause, and never bridges across the break. Returning to the foreground verifies the active system task; if the user or system has stopped it, the app preserves the session and lets you choose to continue or stop.
 
@@ -211,11 +231,14 @@ Both local JSON files are gitignored. Hvigor injects the bundle name and `client
 
 ### Land Mask and Dependencies
 
-The dot map's land mask is derived from [Natural Earth 1:50m Land](https://www.naturalearthdata.com/downloads/50m-physical-vectors/50m-land/). `land.bin` is a 2048 × 1024 offline land bitmap of equirectangular samples spanning 90° N to 90° S; footprints are computed exclusively on-device. To regenerate the mask, download the [vector dataset](https://naturalearth.s3.amazonaws.com/50m_physical/ne_50m_land.zip) and run the following command from `harmony/`:
+The dot map's land mask is derived from [Natural Earth 1:50m Land](https://www.naturalearthdata.com/downloads/50m-physical-vectors/50m-land/). `land.bin` is a 2048 × 1024 offline land bitmap of equirectangular samples spanning 90° N to 90° S; footprints are computed exclusively on-device. To regenerate the mask, download the [vector dataset](https://naturalearth.s3.amazonaws.com/50m_physical/ne_50m_land.zip) and run both commands in `harmony/`.
 
 ```sh
 unzip -p ne_50m_land.zip ne_50m_land.shp | node scripts/land.mjs
+node scripts/widget-globe.mjs
 ```
+
+The second command generates the widget background, `widget_globe.svg`, from the offline land mask. The globe uses a fixed view and contains no personal exploration data.
 
 FWSS and VRSS encoding is implemented in [Archive.ts](entry/src/main/ets/core/Archive.ts) and [Model.ts](entry/src/main/ets/core/Model.ts).
 

@@ -8,6 +8,7 @@ import { Eraser } from '../../core/Eraser';
 import { coordinate, explored, mergeChanges, preview, WORLD } from '../../core/Fog';
 import { readRingMode } from '../../core/LevelProgress';
 import { tileName } from '../../core/Model';
+import { reminders } from '../../core/RecordingHealth';
 import { database, emptySession, Storage } from './sqlite';
 
 function tile(value: number) {
@@ -107,6 +108,8 @@ test('the primary preserves its blocks and preferences across creation, switchin
   const rule = JSON.stringify({ enabled: true, networks: ['Home'] });
   original.save('wifiStop', rule);
   original.save('keepScreenOn', '1');
+  const alerts = { ...reminders(''), stationary: false, notify: true };
+  original.save('reminders', JSON.stringify(alerts));
   original.save('recordHaptics', '0');
   original.save('milestoneHaptics', '1');
   original.save('levelRing', '本次点阵');
@@ -128,6 +131,7 @@ test('the primary preserves its blocks and preferences across creation, switchin
   assert.equal(flight.value('appearance'), '深色');
   assert.equal(flight.value('language'), 'de');
   assert.equal(flight.value('units'), 'imperial');
+  assert.deepEqual(reminders(flight.value('reminders')), alerts);
   assert.equal(flight.value('recordHaptics'), '0');
   assert.equal(flight.value('milestoneHaptics'), '1');
   flight.save('recordHaptics', '1');
@@ -143,6 +147,7 @@ test('the primary preserves its blocks and preferences across creation, switchin
   flight.save('daily', '1');
   flight.save('lastDay', 'today');
   const reopened = await Storage.open({ store });
+  assert.deepEqual(reminders(reopened.value('reminders')), alerts);
   assert.equal(reopened.remoteName, 'Flight');
   assert.deepEqual(reopened.blocks, tile(3));
   assert.deepEqual(reopened.scheduledIds(), [PRIMARY, flight.id]);
@@ -397,4 +402,34 @@ test('recording highlights keep only new bits through restart and rollback, clea
   assert.deepEqual(fresh.blocks, tile(7));
   fresh.persist({ ...session, started: 2000 }, new Map(), fresh.area);
   assert.equal((await Storage.open({ store })).highlights.size, 0);
+});
+
+test('daily exploration counts committed recording gains only, per library and local day', async t => {
+  const store = database();
+  t.after(() => store.db.close());
+  const main = await Storage.open({ store });
+  const saved = new Date(2026, 4, 1, 23, 59).getTime();
+  const active = { ...emptySession(), active: true, started: saved, saved };
+  main.persist(emptySession(), tile(1), explored(tile(1)));
+  assert.equal(main.today.area, 0);
+  main.persist(active, tile(3), explored(tile(3)));
+  const first = main.today.area;
+  assert.ok(first > 0 && first < main.area);
+  store.db.exec("CREATE TRIGGER rejectSession BEFORE INSERT ON meta WHEN new.name='session' BEGIN SELECT RAISE(ABORT,'disk full'); END");
+  assert.throws(() => main.persist(active, tile(7), explored(tile(7))), /disk full/);
+  assert.equal(main.today.area, first);
+  store.db.exec('DROP TRIGGER rejectSession');
+  const resumed = await Storage.open({ store });
+  assert.equal(resumed.today.area, first);
+  resumed.persist(active, tile(7), explored(tile(7)));
+  assert.ok(Math.abs(resumed.today.area - first * 2) < 0.001);
+  resumed.persist({ ...active, saved: saved + 60000 }, tile(15), explored(tile(15)));
+  assert.ok(Math.abs(resumed.today.area - first) < 0.001);
+  resumed.persist(emptySession(), new Map(), resumed.area);
+  const other = resumed.createDatabase('Other');
+  assert.equal(other.today.area, 0);
+  const original = other.useDatabase(PRIMARY);
+  assert.deepEqual(original.today, resumed.today);
+  original.persist(emptySession(), tile(1), explored(tile(1)), true);
+  assert.equal((await Storage.open({ store })).today.area, 0);
 });

@@ -2,6 +2,7 @@ import type { Appearance } from '../core/Appearance';
 import type { RingMode } from '../core/LevelProgress';
 import type { Language } from '../core/Localizer';
 import type { UnitSystem } from '../core/Measurements';
+import type { IReminders, Reminder } from '../core/RecordingHealth';
 import type { TrackMode } from '../core/Trail';
 import type { IWifiRule } from '../core/WifiRule';
 import { LengthMetrics } from '@kit.ArkUI';
@@ -104,6 +105,9 @@ export struct SettingsPage {
   @Require @Prop active: boolean = false;
   @Require @Prop satelliteOnly: boolean = false;
   @Require @Prop keepScreenOn: boolean = false;
+  @Require @Prop reminders: IReminders = { anomaly: true, fixHaptics: true, stationary: true, notify: false };
+  @Require @Prop askingAlerts: boolean = false;
+  @Require changeReminder: (key: Reminder, enabled: boolean) => void = () => {};
   @Require @Prop recordHaptics: boolean = true;
   @Require @Prop milestoneEnabled: boolean = false;
   @Require changeMilestone: (enabled: boolean) => void = () => {};
@@ -240,6 +244,8 @@ export struct SettingsPage {
     SettingsSection({ title: this.l10n.t('地图与探索') }) {
       this.link($r('sys.symbol.map'), '地图增强')
       this.separator()
+      this.link($r('sys.symbol.square_stack_3d'), '桌面卡片')
+      this.separator()
       Row({ space: 10 }) {
         this.label($r('sys.symbol.histogram'), '底栏指标')
         Select([{ value: this.l10n.t('探索面积') }, { value: this.l10n.t('覆盖率') }])
@@ -269,6 +275,20 @@ export struct SettingsPage {
           .accessibilityText(this.l10n.t('里程碑触感')).onChange((enabled: boolean) => this.changeMilestone(enabled))
       }.width('100%').padding({ top: 14, bottom: 14 })
     }
+  }
+
+  @Builder
+  private reminder(key: Reminder, title: string, detail: string) {
+    Row({ space: 12 }) {
+      Column({ space: 3 }) {
+        Text(this.l10n.t(title)).fontSize(15).fontColor($r('app.color.ink'))
+        Text(this.l10n.t(detail)).fontSize(12).fontColor($r('app.color.muted'))
+      }.alignItems(HorizontalAlign.Start).layoutWeight(1).accessibilityLevel('no-hide-descendants')
+      Toggle({ type: ToggleType.Switch, isOn: this.reminders[key] }).selectedColor('#0061D9')
+        .enabled(key !== 'notify' || !this.askingAlerts)
+        .accessibilityText(this.l10n.t(title)).accessibilityDescription(this.l10n.t(detail))
+        .onChange((enabled: boolean) => this.changeReminder(key, enabled))
+    }.width('100%').padding({ top: 11, bottom: 11 })
   }
 
   @Builder
@@ -317,6 +337,15 @@ export struct SettingsPage {
       this.general()
       this.exploration()
       this.recording()
+      SettingsSection({ title: this.l10n.t('记录提醒') }) {
+        this.reminder('anomaly', '记录异常提醒', '长时间未获有效定位或系统暂停记录时提示')
+        this.separator()
+        this.reminder('fixHaptics', '定位触感反馈', '首次有效定位轻振一次，恢复定位轻振两次')
+        this.separator()
+        this.reminder('stationary', '长时间静止提醒', '连续静止 30 分钟后询问是否继续记录')
+        this.separator()
+        this.reminder('notify', '后台提醒', '应用在后台时，通过系统通知发送异常和静止提醒')
+      }
       SettingsSection({ title: this.l10n.t('数据管理') }) {
         this.link($r('sys.symbol.externaldrive'), '数据库')
         this.separator()

@@ -18,13 +18,13 @@ const hooks = registerHooks({
     return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(source) };
   }
 });
-const { MilestoneHaptics } = await import(new URL('../Haptics.ets', import.meta.url).href);
+const { RecordingHaptics } = await import(new URL('../Haptics.ets', import.meta.url).href);
 hooks.deregister();
 Reflect.deleteProperty(globalThis, key);
 
 test('each milestone receives a distinct pulse, including new fixes during playback, and disabling cancels the rest', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
-  const feedback = new MilestoneHaptics();
+  const feedback = new RecordingHaptics();
   feedback.enqueue(2);
   feedback.enqueue(1);
   await setImmediate();
@@ -43,4 +43,23 @@ test('each milestone receives a distinct pulse, including new fixes during playb
   t.mock.timers.tick(1000);
   await setImmediate();
   assert.equal(effects.length, 4);
+});
+
+test('a fix taps once, recovery taps twice and neither drops a simultaneous milestone', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  effects.length = 0;
+  const feedback = new RecordingHaptics();
+  feedback.fix(false);
+  await setImmediate();
+  assert.equal(effects.length, 1);
+  t.mock.timers.tick(300);
+  feedback.fix(true);
+  feedback.enqueue(1);
+  for (let i = 0; i < 4; i++) {
+    await setImmediate();
+    t.mock.timers.tick(300);
+  }
+  assert.equal(effects.length, 4);
+  assert.equal(new Set(effects).size, 4);
+  feedback.clear();
 });

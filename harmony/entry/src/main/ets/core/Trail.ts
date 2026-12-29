@@ -7,6 +7,7 @@ export type Movement = '识别中' | '常规' | '高速';
 const NORMAL = 200 / 3.6;
 export const MAX_SPEED = 1300 / 3.6;
 export const GAP_MS = 15000;
+export const NETWORK_CONFIRMATION_MS = 30000;
 
 class Leg {
   readonly from: IFix;
@@ -68,6 +69,8 @@ export class Trail {
   }
 
   get mode(): TrackMode { return this.selection; }
+
+  get confirmingNetwork(): boolean { return this.tentative !== undefined; }
 
   select(mode: TrackMode): void {
     if (this.mode === mode) return;
@@ -180,7 +183,7 @@ export class Trail {
     }
     if (network) {
       // A single wireless fix is useful for display, but not proof of travel.
-      const corroborated = probe && point.time - probe.time <= 30000 &&
+      const corroborated = probe && point.time - probe.time <= NETWORK_CONFIRMATION_MS &&
         distance(probe, point) <= Math.max(probe.accuracy, point.accuracy);
       if (!corroborated) {
         this.tentative = point;

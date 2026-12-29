@@ -1,6 +1,9 @@
 {
   "string": [
     { "name": "location_reason", "value": "Dein Standort wird auf der Karte angezeigt. Während der Aufzeichnung lichtet sich der Nebel, wenn du dich bewegst." },
-    { "name": "background_reason", "value": "Bei laufender Aufzeichnung lichtet sich der Nebel auch bei gesperrtem Bildschirm oder wenn du zu einer anderen App wechselst." }
+    { "name": "background_reason", "value": "Bei laufender Aufzeichnung lichtet sich der Nebel auch bei gesperrtem Bildschirm oder wenn du zu einer anderen App wechselst." },
+    { "name": "exploration_card", "value": "Heute erkundet" },
+    { "name": "exploration_card_desc", "value": "Heute erkundete Fläche und Stufenfortschritt anzeigen und die Aufzeichnung öffnen." },
+    { "name": "open_exploration", "value": "OH FOW öffnen" }
   ]
 }

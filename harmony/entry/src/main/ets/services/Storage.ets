@@ -1,6 +1,7 @@
 import type { IDatabase } from '../core/Databases';
 import type { Bitmap, IComparison, IMapDelta } from '../core/Comparison';
 import type { Eraser } from '../core/Eraser';
+import type { IDailyGain } from '../core/ExplorationCard';
 import type { IExploration } from '../core/Exploration';
 import type { SnapshotFormat } from '../core/Archive';
 import type { common } from '@kit.AbilityKit';
@@ -15,6 +16,7 @@ import { archiveTiles, decode, sameBlocks, encode, encodeVrss, FILE_LIMIT, snaps
 import { databaseName, DatabaseScope, PRIMARY } from '../core/Databases';
 import { comparison } from '../core/Comparison';
 import { Drawing } from '../core/Drawing';
+import { dailyGain } from '../core/ExplorationCard';
 import { Exploration } from '../core/Exploration';
 import { History } from '../core/History';
 import { GPX_LIMIT, parseGpx } from '../core/Gpx';
@@ -166,6 +168,7 @@ export class Storage {
   blocks: Map<number, Uint8Array> = new Map();
   highlights = new Map<number, Uint8Array>();
   session: ISession = emptySession();
+  today: IDailyGain = { day: '', area: 0 };
   revision = 0;
   changedKeys: number[] = [];
   area = 0;
@@ -236,6 +239,13 @@ export class Storage {
       rows.close();
     }
     this.revision = Number(this.value('revision') || '0');
+    const today = this.value('dailyGain');
+    if (today) {
+      try {
+        const gain = JSON.parse(today) as IDailyGain;
+        if (typeof gain.day === 'string' && Number.isFinite(gain.area) && gain.area >= 0) this.today = gain;
+      } catch { /* A broken daily counter must not prevent opening a library. */ }
+    }
     const session = this.value('session');
     if (session) this.session = JSON.parse(session) as ISession;
     if (this.session.active) {
@@ -475,6 +485,8 @@ export class Storage {
     const revision = this.revision + (changed.size || replace ? 1 : 0);
     const recent = new Map<number, Uint8Array>();
     const ended = this.session.active && !session.active;
+    const today: IDailyGain = replace ? { day: '', area: 0 } :
+      session.active && area > this.area ? dailyGain(this.today, session.saved, area - this.area) : this.today;
     this.transaction(() => {
       if (ended) this.db.executeSync('DELETE FROM recording_cells WHERE library=?', [this.id]);
       if (checkpoint) this.history.mark(checkpoint, this.area);
@@ -510,6 +522,7 @@ export class Storage {
           else this.db.executeSync('INSERT OR REPLACE INTO ' + this.scope.fog + ' (id,bits) VALUES (?,?)', [id, bits]);
         });
       }
+      if (today !== this.today) this.save('dailyGain', JSON.stringify(today));
       this.save('session', JSON.stringify(session));
       if (revision !== this.revision) {
         this.db.executeSync('UPDATE libraries SET area=? WHERE id=?', [area, this.id]);
@@ -517,6 +530,7 @@ export class Storage {
         this.save('updated', String(Date.now()));
       }
     });
+    this.today = today;
     this.session = session;
     if (ended && this.highlights.size) this.highlights = new Map<number, Uint8Array>();
     else recent.forEach((bits: Uint8Array, id: number) => this.highlights.set(id, bits));

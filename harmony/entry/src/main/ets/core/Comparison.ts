@@ -1,5 +1,5 @@
 import type { IPoint } from './Fog';
-import { coordinate, origin, WORLD } from './Fog';
+import { blockArea, coordinate, origin, WORLD } from './Fog';
 
 export type Bitmap = Map<number, Uint8Array>;
 export type MapPhase = '之前' | '差异' | '之后';
@@ -91,6 +91,18 @@ export function blockView(layers: Bitmap[]): IView | undefined {
     }
   }
   if (!columns.size) return undefined;
+  const span = longitudeSpan(columns);
+  const width = span.width + 64;
+  const zoom = Math.log2(WORLD / Math.max(width, high - low)) - 0.4;
+  return { target: coordinate((span.west + width / 2) % WORLD, (high + low) / 2), zoom: Math.max(2, Math.min(16, zoom)) };
+}
+
+interface ILongitudeSpan {
+  west: number;
+  width: number;
+}
+
+function longitudeSpan(columns: Set<number>): ILongitudeSpan {
   const xs = Array.from(columns).sort((a, b) => a - b);
   let west = xs[0];
   let gap = west + WORLD - xs[xs.length - 1];
@@ -100,7 +112,43 @@ export function blockView(layers: Bitmap[]): IView | undefined {
       west = xs[i];
     }
   }
-  const width = WORLD - gap + 64;
-  const zoom = Math.log2(WORLD / Math.max(width, high - low)) - 0.4;
-  return { target: coordinate((west + width / 2) % WORLD, (high + low) / 2), zoom: Math.max(2, Math.min(16, zoom)) };
+  return { west, width: WORLD - gap };
+}
+
+// A short walk can occupy a single corner of a 64x64 block. Frame the
+// actual cleared cells, preserving their Mercator scale across the date line.
+export class SessionFrame {
+  readonly footprint: Bitmap;
+  private target?: IPoint;
+  private columns = 0;
+  private rows = 0;
+
+  constructor(footprint: Bitmap) {
+    this.footprint = footprint;
+    let north = WORLD;
+    let south = 0;
+    const xs = new Set<number>();
+    const include = (y: number, left: number, right: number): void => {
+      north = Math.min(y, north);
+      south = Math.max(y, south);
+      xs.add(left);
+      xs.add(right);
+    };
+    footprint.forEach((bits, key) => blockArea(key, bits, include));
+    if (!xs.size) return;
+    const span = longitudeSpan(xs);
+    // reveal() centres the cell on the rounded coordinate, not x + 0.5.
+    this.target = coordinate((span.west + span.width / 2) % WORLD, (north + south) / 2);
+    this.columns = span.width;
+    this.rows = south - north;
+  }
+
+  view(width: number = 320, height: number = 208): IView | undefined {
+    if (!this.target) return undefined;
+    // Leave room for the rounded brush ends and map controls. Zoom 19
+    // keeps a single cell large enough to see against nearby buildings.
+    const scale = Math.min(width / (this.columns + 3), height / (this.rows + 3));
+    const zoom = Math.log2(WORLD * scale * 0.75 / 256);
+    return { target: this.target, zoom: Math.max(2, Math.min(19, zoom)) };
+  }
 }

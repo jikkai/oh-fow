@@ -11,6 +11,34 @@ interface IMessage {
 }
 
 export const messages = new Map<string, IMessage>([
+  ['长时间未获有效定位或系统暂停记录时提示', { tw: '長時間未取得有效定位或系統暫停記錄時提示', en: 'Alert when location is lost or the system pauses recording', de: 'Bei fehlender Ortung oder einer Systempause benachrichtigen', ja: '有効な位置情報が途切れたときや、システムが記録を一時停止したときに通知', ko: '위치 정보가 끊기거나 시스템에서 기록을 일시 중지하면 알림' }],
+  ['全览本次新增区域', { tw: '全覽本次新增區域', en: 'Show all new areas', de: 'Alle neu erkundeten Gebiete anzeigen', ja: '今回の新規探索エリアをすべて表示', ko: '이번에 새로 탐험한 지역 모두 보기' }],
+  ['本次探索', { tw: '本次探索', en: 'This exploration', de: 'Diese Erkundung', ja: '今回の探索', ko: '이번 탐험' }],
+  ['本次经过的区域已探索。', { tw: '本次經過的區域已探索。', en: 'You had already explored this area.', de: 'Du hast dieses Gebiet bereits erkundet.', ja: '今回はすでに探索したエリアを通りました。', ko: '이번에 지나간 곳은 이미 탐험한 지역입니다.' }],
+  ['本次未获得有效定位。', { tw: '本次未取得有效定位。', en: 'No reliable location was recorded.', de: 'Es wurde kein zuverlässiger Standort ermittelt.', ja: '今回は有効な位置情報を取得できませんでした。', ko: '이번에는 유효한 위치 정보를 받지 못했습니다.' }],
+  ['桌面卡片', { tw: '桌面卡片', en: 'Home screen widgets', de: 'Startbildschirm-Widgets', ja: 'ホーム画面のウィジェット', ko: '홈 화면 위젯' }],
+  ['今日新增', { tw: '今日新增', en: 'New today', de: 'Heute neu', ja: '今日の新規探索', ko: '오늘 새로 탐험한 면적' }],
+  ['查看记录', { tw: '檢視記錄', en: 'View recording', de: 'Aufzeichnung öffnen', ja: '記録を見る', ko: '기록 보기' }],
+  ['请长按桌面应用图标添加卡片。', { tw: '請長按桌面應用程式圖示新增卡片。', en: 'Touch and hold the app icon on your home screen to add a widget.', de: 'Halte das App-Symbol auf dem Startbildschirm gedrückt, um ein Widget hinzuzufügen.', ja: 'ホーム画面のアプリアイコンを長押しして、ウィジェットを追加してください。', ko: '홈 화면에서 앱 아이콘을 길게 눌러 위젯을 추가하세요.' }],
+  ['未记录', { tw: '未記錄', en: 'Not recording', de: 'Inaktiv', ja: '記録停止中', ko: '기록 안 함' }],
+  ['记录正常', { tw: '記錄正常', en: 'Recording', de: 'Aufzeichnung läuft', ja: '記録中', ko: '기록 중' }],
+  ['定位不稳定', { tw: '定位不穩定', en: 'Weak location', de: 'Schwaches Signal', ja: '測位が不安定', ko: '위치 불안정' }],
+  ['已获得有效定位', { tw: '已取得有效定位', en: 'Location acquired', de: 'Standort ermittelt', ja: '位置を取得しました', ko: '위치 확인됨' }],
+  ['定位已恢复', { tw: '定位已恢復', en: 'Location restored', de: 'Standort wieder verfügbar', ja: '測位が復帰しました', ko: '위치 수신 복구됨' }],
+  ['暂时没有有效定位，正在等待恢复。', { tw: '暫時沒有有效定位，正在等待恢復。', en: 'Waiting for a reliable location to resume recording.', de: 'Warte auf einen zuverlässigen Standort, um weiter aufzuzeichnen.', ja: '有効な位置情報を待っています。取得でき次第、記録を再開します。', ko: '유효한 위치가 확인되면 기록을 재개합니다.' }],
+  ['记录提醒', { tw: '記錄提醒', en: 'Recording alerts', de: 'Aufzeichnungshinweise', ja: '記録時の通知', ko: '기록 알림' }],
+  ['记录异常', { tw: '記錄異常', en: 'Recording issue', de: 'Aufzeichnung gestört', ja: '記録の問題', ko: '기록 이상' }],
+  ['记录异常提醒', { tw: '記錄異常提醒', en: 'Recording issues', de: 'Aufzeichnungsprobleme', ja: '記録の異常を通知', ko: '기록 이상 알림' }],
+  ['定位触感反馈', { tw: '定位觸覺回饋', en: 'Location haptics', de: 'Vibration bei Ortung', ja: '測位時の振動', ko: '위치 확인 진동' }],
+  ['首次有效定位轻振一次，恢复定位轻振两次', { tw: '首次有效定位輕振一次，恢復定位輕振兩次', en: 'One tap on the first valid fix, two when location returns', de: 'Einmal bei der ersten Ortung, zweimal bei erneutem Empfang', ja: '初回の測位時に1回、復帰時に2回振動', ko: '첫 위치 확인 시 한 번, 위치 수신 복구 시 두 번 진동' }],
+  ['长时间静止', { tw: '長時間靜止', en: 'No movement', de: 'Keine Bewegung', ja: '長時間の停止', ko: '장시간 정지' }],
+  ['长时间静止提醒', { tw: '長時間靜止提醒', en: 'Inactivity reminder', de: 'Erinnerung bei Stillstand', ja: '静止時のリマインダー', ko: '장시간 정지 알림' }],
+  ['连续静止 30 分钟后询问是否继续记录', { tw: '連續靜止 30 分鐘後詢問是否繼續記錄', en: 'Ask whether to keep recording after 30 minutes without moving', de: 'Nach 30 Minuten Stillstand fragen, ob die Aufzeichnung weiterlaufen soll', ja: '30分間移動がないときに記録を続けるか確認', ko: '30분 동안 움직임이 없으면 기록을 계속할지 확인' }],
+  ['已静止 30 分钟，是否继续记录？', { tw: '已靜止 30 分鐘，是否繼續記錄？', en: 'No movement for 30 minutes. Keep recording?', de: 'Seit 30 Minuten keine Bewegung. Weiter aufzeichnen?', ja: '30分間移動がありません。記録を続けますか？', ko: '30분 동안 움직임이 없습니다. 계속 기록할까요?' }],
+  ['后台提醒', { tw: '背景提醒', en: 'Background alerts', de: 'Hintergrundhinweise', ja: 'バックグラウンド通知', ko: '백그라운드 알림' }],
+  ['应用在后台时，通过系统通知发送异常和静止提醒', { tw: 'App 在背景執行時，透過系統通知傳送異常和靜止提醒', en: 'Use system notifications for recording issues and inactivity while the app is in the background', de: 'Im Hintergrund bei Aufzeichnungsproblemen und Stillstand per Systemmitteilung informieren', ja: 'バックグラウンドでは記録の異常や静止をシステム通知でお知らせします', ko: '앱이 백그라운드에 있을 때 기록 이상 및 정지 상태를 시스템 알림으로 표시' }],
+  ['请在系统设置中允许通知。', { tw: '請在系統設定中允許通知。', en: 'Allow notifications in system settings.', de: 'Erlaube Mitteilungen in den Systemeinstellungen.', ja: 'システム設定で通知を許可してください。', ko: '시스템 설정에서 알림을 허용하세요.' }],
+  ['无法保存提醒设置。', { tw: '無法儲存提醒設定。', en: 'Could not save alert settings.', de: 'Hinweiseinstellungen konnten nicht gespeichert werden.', ja: '通知設定を保存できませんでした。', ko: '알림 설정을 저장할 수 없습니다.' }],
   ['地图朝向', { tw: '地圖朝向', en: 'Map orientation', de: 'Ausrichtung', ja: '地図の向き', ko: '지도 방향' }],
   ['正北朝上', { tw: '正北朝上', en: 'North up', de: 'Norden oben', ja: '北を上に', ko: '북쪽이 위로' }],
   ['行进方向朝上', { tw: '行進方向朝上', en: 'Course up', de: 'Fahrtrichtung oben', ja: '進行方向を上に', ko: '진행 방향이 위로' }],
@@ -495,13 +523,6 @@ export const messages = new Map<string, IMessage>([
     de: 'Standort nicht verfügbar. Prüfe die Standortdienste und Berechtigungen.',
     ja: '測位できません。位置情報サービスと権限を確認してください。',
     ko: '위치를 확인할 수 없습니다. 위치 서비스와 권한을 확인하세요.'
-  }],
-  ['已保存，本次新增 {0}', {
-    tw: '已儲存，本次新增 {0}',
-    en: 'Saved. Explored {0} this session.',
-    de: 'Gespeichert. In dieser Sitzung hast du {0} erkundet.',
-    ja: '保存しました。今回の追加は {0} です',
-    ko: '저장했습니다. 이번에 추가된 면적은 {0}입니다'
   }],
   ['仅在前台记录？', {
     tw: '僅在前景記錄？',
@@ -2344,6 +2365,12 @@ export const messages = new Map<string, IMessage>([
     de: 'Standort kann nicht kalibriert werden. Versuche es später erneut.',
     ja: '現在地を補正できません。しばらくしてからお試しください。',
     ko: '위치를 보정할 수 없습니다. 잠시 후 다시 시도하세요.'
+  }],
+  ['无法定位新增区域，请手动移动地图。', {
+    tw: '無法定位新增區域，請手動移動地圖。', en: 'Could not center on the new area. Move the map manually.',
+    de: 'Das neue Gebiet konnte nicht zentriert werden. Verschiebe die Karte manuell.',
+    ja: '新規探索エリアに移動できません。地図を手動で移動してください。',
+    ko: '새로 탐험한 지역을 찾지 못했습니다. 지도를 직접 이동하세요.'
   }],
   ['无法定位差异区域，请手动移动地图。', {
     tw: '無法定位差異區域，請手動移動地圖。',

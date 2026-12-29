@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire, registerHooks, stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { comparison } from '../../core/Comparison';
+import { comparison, SessionFrame } from '../../core/Comparison';
 import { coordinate, explored, flatten, keyAt, reveal, WORLD } from '../../core/Fog';
 import { Localizer } from '../../core/Localizer';
 import { database, Storage } from './sqlite';
@@ -62,7 +62,7 @@ test('map startup distinguishes an unconfigured build from a service failure', t
   assert.match(en.t(messages[1]), /connection or map service authorization/);
 });
 
-async function home(t: TestContext, initial = '') {
+async function home(t: TestContext, initial = '', session?: SessionFrame) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const store = database();
   const storage = await Storage.open({ store });
@@ -73,7 +73,7 @@ async function home(t: TestContext, initial = '') {
   const noop = () => {};
   const follow = t.mock.fn();
   const toggle = t.mock.fn();
-  const scene = new MapScene({}, storage, 80, false, 'zh-CN', (message: string) => status.push(message), toggle, follow, noop);
+  const scene = new MapScene({}, storage, 80, false, 'zh-CN', (message: string) => status.push(message), toggle, follow, noop, session);
   scene.onCameraWarning = (visible: boolean) => warnings.push(visible);
   t.after(() => {
     scene.destroy();
@@ -82,7 +82,7 @@ async function home(t: TestContext, initial = '') {
   const position = { target: { latitude: 31.5, longitude: 121.5 }, zoom: 10 };
   let style: IStyleRule[] = [];
   const controller = {
-    setLanguage: t.mock.fn(), setLogoPadding: noop, setBuildingEnabled: noop, getEventManager: () => ({
+    moveCamera: t.mock.fn(), setLanguage: t.mock.fn(), setLogoPadding: noop, setBuildingEnabled: noop, getEventManager: () => ({
       on: (name: string, action: () => void) => events.set(name, action)
     }), getDayNightMode: () => mapCommon.DayNightMode.DAY, isTrafficEnabled: () => false,
     async setCustomMapStyle(options: { styleContent: string }) { style = JSON.parse(options.styleContent); },
@@ -330,6 +330,79 @@ test('a comparison has an independent camera and phase changes leave the viewed 
   assert.deepEqual(writes, []);
 });
 
+test('the session map recenters on corrected gains without overwriting the home view or interrupting a pan', async t => {
+  const cells = new Map<number, Uint8Array>();
+  const middle = WORLD / 2;
+  reveal(new Map(), cells, { x: middle, y: middle });
+  const saved = { target: { latitude: 48, longitude: 31 }, zoom: 10 };
+  const corrected = { latitude: 0.002, longitude: 0.003 };
+  Object.assign(platform.map, {
+    rectifyCoordinate: async () => [{ location: corrected }],
+    newLatLng: (target: typeof corrected, zoom: number) => ({ target, zoom })
+  });
+  t.after(() => {
+    Reflect.deleteProperty(platform.map, 'rectifyCoordinate');
+    Reflect.deleteProperty(platform.map, 'newLatLng');
+  });
+  const { scene, controller, events, idle, read } = await home(t, JSON.stringify(saved), new SessionFrame(cells));
+  const move = controller.moveCamera;
+  await setImmediate();
+  assert.deepEqual(move.mock.calls[0].arguments[0], { target: corrected, zoom: 19 });
+  scene.fitSession(400, 220);
+  events.get('cameraMoveStart')!(1);
+  idle();
+  await setImmediate();
+  assert.equal(move.mock.callCount(), 1);
+  scene.fitSession();
+  await setImmediate();
+  assert.deepEqual(move.mock.calls[1].arguments[0], { target: corrected, zoom: 19 });
+  scene.fitSession();
+  scene.destroy();
+  await setImmediate();
+  assert.equal(move.mock.callCount(), 2);
+  assert.deepEqual(read(), saved);
+});
+
+function captureStreetTiles(t: TestContext, controller: object): ITile[] {
+  const middle = WORLD / 2;
+  const inputs: ITile[] = [];
+  Object.assign(platform.taskpool, { execute: async (task: Task) => {
+    inputs.push(task.tile);
+    return task.paint(task.tile);
+  } });
+  Object.assign(platform.map, { rectifyCoordinate: async (_: unknown, batch: unknown[]) => batch });
+  t.after(() => {
+    Reflect.deleteProperty(platform.map, 'rectifyCoordinate');
+    Reflect.deleteProperty(platform.taskpool, 'execute');
+  });
+  Object.assign(controller, {
+    getProjection: () => ({ getVisibleRegion: () => ({
+      farLeft: coordinate(middle + 2, middle + 2), nearRight: coordinate(middle + 23, middle + 23)
+    }) }),
+    addImageOverlay: async () => ({ remove() {}, setVisible() {} })
+  });
+  return inputs;
+}
+
+test('a recap still highlights the saved footprint when live highlights are off and the home map is empty', async t => {
+  const middle = WORLD / 2;
+  const cells = new Map<number, Uint8Array>();
+  reveal(new Map(), cells, { x: middle + 12, y: middle + 12 });
+  const { scene, storage, position, controller } = await home(t, '', new SessionFrame(cells));
+  const prefs: IMapPreferences = scene.preferences;
+  prefs.enabled = prefs.enabled.filter(key => key !== 'recent');
+  scene.setPreferences(prefs);
+  position.zoom = 17;
+  const painted = captureStreetTiles(t, controller);
+  scene.displayChanged();
+  await setImmediate();
+  const highlight = painted.find(tile => tile.recentPixels.some(Boolean));
+  assert.ok(highlight);
+  assert.deepEqual(highlight.recentPixels, highlight.pixels);
+  assert.equal(storage.blocks.size, 0);
+  assert.equal(storage.highlights.size, 0);
+});
+
 interface IStyleRule {
   mapFeature: string;
   options?: string;
@@ -403,22 +476,7 @@ test('planning reduces fog temporarily and toggling live gold never discards the
   const saved = structuredClone(storage.highlights);
   assert.ok(saved.size);
   position.zoom = 17;
-  const inputs: ITile[] = [];
-  Object.assign(platform.taskpool, { execute: async (task: Task) => {
-    inputs.push(task.tile);
-    return task.paint(task.tile);
-  } });
-  Object.assign(platform.map, { rectifyCoordinate: async (_: unknown, batch: unknown[]) => batch });
-  t.after(() => {
-    Reflect.deleteProperty(platform.map, 'rectifyCoordinate');
-    Reflect.deleteProperty(platform.taskpool, 'execute');
-  });
-  Object.assign(controller, {
-    getProjection: () => ({ getVisibleRegion: () => ({
-      farLeft: coordinate(middle + 2, middle + 2), nearRight: coordinate(middle + 23, middle + 23)
-    }) }),
-    addImageOverlay: async () => ({ remove() {}, setVisible() {} })
-  });
+  const inputs = captureStreetTiles(t, controller);
   const frame = async () => {
     await setImmediate();
     const tile = inputs.find(item => item.recentOrigins.length) ?? inputs[0];

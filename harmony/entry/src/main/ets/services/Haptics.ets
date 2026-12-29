@@ -14,8 +14,9 @@ export async function vibrate(event: 'start' | 'stop' | 'milestone', active: () 
 }
 
 // Starting two effects together makes the second one replace the first.
-export class MilestoneHaptics {
+export class RecordingHaptics {
   private pending = 0;
+  private fixes = 0;
   private timer = -1;
   private playing = false;
   private generation = 0;
@@ -25,7 +26,21 @@ export class MilestoneHaptics {
     if (!this.playing && this.timer === -1) this.next();
   }
 
+  fix(recovered: boolean): void {
+    this.fixes = recovered ? 2 : 1;
+    if (!this.playing && this.timer === -1) this.next();
+  }
+
+  cancelFix(): void {
+    this.fixes = 0;
+  }
+
+  cancelMilestones(): void {
+    this.pending = 0;
+  }
+
   clear(): void {
+    this.fixes = 0;
     this.generation++;
     this.pending = 0;
     this.playing = false;
@@ -34,12 +49,13 @@ export class MilestoneHaptics {
   }
 
   private next(): void {
-    if (this.pending <= 0) return;
-    this.pending--;
+    if (this.fixes > 0) this.fixes--;
+    else if (this.pending > 0) this.pending--;
+    else return;
     this.playing = true;
     const generation = this.generation;
     vibrate('milestone', () => this.generation === generation).catch(() => {
-      hilog.warn(0, 'Fow', 'Milestone haptics unavailable');
+      hilog.warn(0, 'Fow', 'Recording haptics unavailable');
     }).finally(() => {
       if (this.generation !== generation) return;
       this.playing = false;
