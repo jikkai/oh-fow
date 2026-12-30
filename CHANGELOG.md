@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.2.0](https://github.com/jikkai/oh-fow/compare/v1.1.0...v1.2.0) (2026-12-30)
+
+### Features
+
+* **harmony:** expand map controls and group recording haptics ([0a13482](https://github.com/jikkai/oh-fow/commit/0a134829971409258977648a4cd820684a13a6d7))
+
 ## 1.1.0 (2026-12-29)
 
 ### Bug Fixes
