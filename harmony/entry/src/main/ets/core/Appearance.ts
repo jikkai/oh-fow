@@ -1,7 +1,7 @@
 export type Appearance = '跟随系统' | '浅色' | '深色';
 
 export type MapSwitch = 'fadeFog' | 'unexplored' | 'recent' | 'scale' | 'buildings' | 'water' | 'parks' |
-  'boundaries' | 'satelliteRoads' | 'courseUp' | 'speedZoom';
+  'boundaries' | 'satelliteRoads' | 'speedZoom';
 export type AccuracyRing = 'always' | 'poor' | 'never';
 export type MapTextSize = 'small' | 'standard' | 'large';
 
@@ -12,10 +12,13 @@ export interface IMapPreferences {
   transparency: number;
 }
 
+const DEFAULT_SWITCHES: MapSwitch[] = ['fadeFog', 'unexplored', 'recent', 'scale', 'water', 'boundaries', 'satelliteRoads'];
+const MAP_SWITCHES: MapSwitch[] = [...DEFAULT_SWITCHES, 'buildings', 'parks', 'speedZoom'];
+
 export function mapPreferences(saved?: IMapPreferences): IMapPreferences {
   return {
-    enabled: saved && Array.isArray(saved.enabled) ? saved.enabled.slice() :
-      ['fadeFog', 'unexplored', 'recent', 'scale', 'water', 'boundaries', 'satelliteRoads'],
+    enabled: saved && Array.isArray(saved.enabled) ?
+      saved.enabled.filter(key => MAP_SWITCHES.includes(key)) : DEFAULT_SWITCHES.slice(),
     accuracy: saved?.accuracy === 'always' || saved?.accuracy === 'never' ? saved.accuracy : 'poor',
     textSize: saved?.textSize === 'small' || saved?.textSize === 'large' ? saved.textSize : 'standard',
     transparency: saved && Number.isInteger(saved.transparency) && saved.transparency >= 0 && saved.transparency <= 4 ?

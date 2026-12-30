@@ -70,14 +70,7 @@ export class MistLayer {
     if (this.disposed) return;
     try {
       const region = this.controller.getProjection().getVisibleRegion();
-      const camera = this.controller.getCameraPosition();
-      // A rotated screen diagonal can be horizontal, vertical or reversed.
-      // The geographic bounds include all four corners, even across 180°.
-      const bounds = region.bounds;
-      const tiles = camera.bearing ? mistGrid(
-        { latitude: bounds.northeast.latitude, longitude: bounds.southwest.longitude },
-        { latitude: bounds.southwest.latitude, longitude: bounds.northeast.longitude }, camera.zoom, this.view) :
-        mistGrid(region.farLeft, region.nearRight, camera.zoom, this.view);
+      const tiles = mistGrid(region.farLeft, region.nearRight, this.controller.getCameraPosition().zoom, this.view);
       if (!tiles.length || tiles === this.view) return;
       this.view = tiles;
       this.schedule();

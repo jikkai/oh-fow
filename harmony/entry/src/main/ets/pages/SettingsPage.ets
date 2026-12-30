@@ -108,9 +108,6 @@ export struct SettingsPage {
   @Require @Prop reminders: IReminders = { anomaly: true, fixHaptics: true, stationary: true, notify: false };
   @Require @Prop askingAlerts: boolean = false;
   @Require changeReminder: (key: Reminder, enabled: boolean) => void = () => {};
-  @Require @Prop recordHaptics: boolean = true;
-  @Require @Prop milestoneEnabled: boolean = false;
-  @Require changeMilestone: (enabled: boolean) => void = () => {};
   @Require navigate: (page: string) => void = () => {};
   @Require chooseMetric: (coverage: boolean) => void = () => {};
   @Require chooseTrackMode: (mode: TrackMode) => void = () => {};
@@ -119,7 +116,6 @@ export struct SettingsPage {
   @Require chooseAppearance: (mode: Appearance) => void = () => {};
   @Require chooseRing: (mode: RingMode) => void = () => {};
   @Require changeSource: (enabled: boolean) => void = () => {};
-  @Require changeHaptics: (enabled: boolean) => void = () => {};
   @Require changeScreen: (enabled: boolean) => void = () => {};
 
   @Builder
@@ -228,6 +224,8 @@ export struct SettingsPage {
           .onSelect((index: number) => this.chooseUnits(index === 1 ? 'imperial' : 'metric'))
       }.width('100%').constraintSize({ minHeight: 50 })
       this.separator()
+      this.link($r('sys.symbol.waveform'), '触感反馈')
+      this.separator()
       Row({ space: 10 }) {
         this.label($r('sys.symbol.circle_lefthalf_inset_filled'), '外观')
       }.width('100%').padding({ top: 14, bottom: 8 })
@@ -241,9 +239,7 @@ export struct SettingsPage {
 
   @Builder
   private exploration() {
-    SettingsSection({ title: this.l10n.t('地图与探索') }) {
-      this.link($r('sys.symbol.map'), '地图增强')
-      this.separator()
+    SettingsSection({ title: this.l10n.t('探索') }) {
       this.link($r('sys.symbol.square_stack_3d'), '桌面卡片')
       this.separator()
       Row({ space: 10 }) {
@@ -262,18 +258,7 @@ export struct SettingsPage {
         this.ringChoice('仅等级')
         this.ringChoice('本级放大')
         this.ringChoice('本次点阵')
-      }.width('100%')
-      Row({ space: 10 }) {
-        this.icon($r('sys.symbol.flag'))
-        Column({ space: 3 }) {
-          Text(this.l10n.t('里程碑触感')).fontColor($r('app.color.ink')).fontSize(15)
-          Text(this.l10n.t(this.ringMode === '仅等级' ? '每升一级轻振一次' :
-            this.ringMode === '本级放大' ? '黄环每满一圈轻振一次' : '每点亮一颗黄点轻振一次'))
-            .fontSize(12).fontColor($r('app.color.muted')).lineBreakStrategy(LineBreakStrategy.BALANCED)
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        Toggle({ type: ToggleType.Switch, isOn: this.milestoneEnabled }).selectedColor('#0061D9')
-          .accessibilityText(this.l10n.t('里程碑触感')).onChange((enabled: boolean) => this.changeMilestone(enabled))
-      }.width('100%').padding({ top: 14, bottom: 14 })
+      }.width('100%').margin({ bottom: 14 })
     }
   }
 
@@ -323,12 +308,6 @@ export struct SettingsPage {
         Toggle({ type: ToggleType.Switch, isOn: this.keepScreenOn }).selectedColor('#0061D9')
           .accessibilityText(this.l10n.t('记录时保持屏幕常亮')).onChange((enabled: boolean) => this.changeScreen(enabled))
       }.width('100%').constraintSize({ minHeight: 50 }).padding({ top: 6, bottom: 6 })
-      this.separator()
-      Row({ space: 10 }) {
-        this.label($r('sys.symbol.waveform'), '记录键触感反馈')
-        Toggle({ type: ToggleType.Switch, isOn: this.recordHaptics }).selectedColor('#0061D9')
-          .accessibilityText(this.l10n.t('记录键触感反馈')).onChange((enabled: boolean) => this.changeHaptics(enabled))
-      }.width('100%').constraintSize({ minHeight: 50 }).padding({ top: 6, bottom: 6 })
     }
   }
 
@@ -339,8 +318,6 @@ export struct SettingsPage {
       this.recording()
       SettingsSection({ title: this.l10n.t('记录提醒') }) {
         this.reminder('anomaly', '记录异常提醒', '长时间未获有效定位或系统暂停记录时提示')
-        this.separator()
-        this.reminder('fixHaptics', '定位触感反馈', '首次有效定位轻振一次，恢复定位轻振两次')
         this.separator()
         this.reminder('stationary', '长时间静止提醒', '连续静止 30 分钟后询问是否继续记录')
         this.separator()

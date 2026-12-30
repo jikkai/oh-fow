@@ -4,8 +4,8 @@ import { fogAlpha } from '../core/Mist';
 // requesting map tiles or exposing the user's location in the picker.
 @Component
 export struct FogSample {
-  @Require white: boolean = false;
-  @Require heavy: boolean = false;
+  @Require @Prop @Watch('paintFog') white: boolean = false;
+  @Require @Prop @Watch('paintFog') heavy: boolean = false;
   @Prop @Watch('paintFog') transparency: number = 2;
   @Require @Prop @Watch('paintFog') pathWidth: number = 1;
   @Require @Prop @Watch('paintCity') dark: boolean = false;

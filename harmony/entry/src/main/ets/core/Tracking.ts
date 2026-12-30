@@ -2,32 +2,17 @@ import type { IFix } from './Fog';
 import type { ISky } from './Satellites';
 import type { Localizer } from './Localizer';
 import type { Measurements } from './Measurements';
-import { bearing } from './Bearing';
 import { LIMIT } from './Fog';
 
 export function followZoom(zoom: number): number {
   return zoom < 10 ? 17 : zoom;
 }
 
-// A turn changes the camera only while following. The device compass still
-// controls the blue pointer, independently of the direction of travel.
-export class FollowCamera {
-  private heading?: number;
+export class SpeedZoom {
   private scale?: number;
   private pending?: number;
   private since = 0;
   private last = 0;
-
-  direction(point: IFix): number {
-    const course = point.course;
-    if (course !== undefined && point.accuracy <= 30 && (point.speed ?? 0) > 1 &&
-      Number.isFinite(course) && course >= 0 && course < 360) {
-      const previous = this.heading;
-      const turn = previous === undefined ? 180 : Math.abs((course - previous + 540) % 360 - 180);
-      if (turn >= 4) this.heading = turn > 60 ? course : bearing(previous, course, 0);
-    }
-    return this.heading ?? 0;
-  }
 
   zoom(point: IFix, fallback: number): number {
     const speed = point.speed;

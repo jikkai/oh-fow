@@ -53,6 +53,7 @@ import { ExplorationCalendar } from './ExplorationCalendar';
 import { ExplorationMap } from './ExplorationMap';
 import { ProgressNotice, showNotice } from './Feedback';
 import { FogSample } from './FogSample';
+import { HapticsPage } from './HapticsPage';
 import { LevelRing } from './LevelRing';
 import { MapEnhancements } from './MapEnhancements';
 import { OpenSourceLicenses } from './OpenSourceLicenses';
@@ -164,6 +165,10 @@ struct Index {
   @State roadNames: boolean = false;
   @State @Watch('insetsChanged') showPanel: boolean = false;
   @State panelTitle: MapPanel = '地图与迷雾';
+  @State layersExpanded: boolean = false;
+  @State fogTransparency: number = 2;
+  private layersScroll: Scroller = new Scroller();
+  private returningToTop = false;
   private panelClosing = false;
   private nextPanel?: MapPanel;
   @State precise: boolean = false;
@@ -357,7 +362,7 @@ struct Index {
   private resize(): void {
     const ui = this.getUIContext();
     const next = mapLayout(this.windowWidth, this.windowHeight, ui.px2vp(this.safeLeft), ui.px2vp(this.safeRight),
-      ui.px2vp(this.top), ui.px2vp(this.bottom));
+      ui.px2vp(this.top), ui.px2vp(this.bottom), ui.px2vp(1));
     if (next.floating !== this.layout.floating) {
       this.nextPanel = undefined;
       this.showPanel = false;
@@ -456,6 +461,7 @@ struct Index {
       this.toast(this.l10n.t('无法保存提醒设置。'));
       return;
     }
+    if (key === 'fixHaptics') this.pulses.preview('fix', enabled);
     if (!enabled) {
       if (key === 'fixHaptics') this.pulses.cancelFix();
       if (key === 'stationary') this.dismissStill();
@@ -477,7 +483,11 @@ struct Index {
     const anomaly = event === 'lost' || event === 'suspended' || event === 'interrupted';
     this.stillPrompt = event === 'stationary' && options.stationary;
     if (fix && options.fixHaptics) this.pulses.fix(event === 'recovered');
-    if (event === 'interrupted' || !this.recorder?.running) this.pulses.clear();
+    if (event === 'interrupted' || !this.recorder?.running) {
+      // A stop tap may still be waiting for the previous pulse to finish.
+      this.pulses.cancelFix();
+      this.pulses.cancelMilestones();
+    }
     const message = event === 'first' ? '已获得有效定位' : event === 'recovered' ? '定位已恢复' :
       event === 'lost' ? '暂时没有有效定位，正在等待恢复。' : event === 'suspended' ?
       '系统已暂停后台定位，恢复后从新位置继续。' : event === 'interrupted' ? '上次记录已中断' : '';
@@ -511,6 +521,7 @@ struct Index {
     try {
       this.store.save('milestoneHaptics', enabled ? '1' : '0');
       this.milestoneEnabled = enabled;
+      this.pulses.preview('milestone', enabled);
       if (!enabled) this.pulses.cancelMilestones();
     } catch {
       this.toast(this.l10n.t('无法保存里程碑设置。'));
@@ -520,6 +531,7 @@ struct Index {
   private setRecordHaptics(enabled: boolean): void {
     if (enabled === this.recordHaptics) return;
     this.recordHaptics = enabled;
+    this.pulses.preview('start', enabled);
     try {
       this.store!.save('recordHaptics', enabled ? '1' : '0');
     } catch {
@@ -744,6 +756,7 @@ struct Index {
   private toggleRecord(accessible: boolean): void {
     this.dismissDockPopups();
     if (this.pending) return;
+    if (!accessible && this.recordHaptics) this.pulses.record(this.running ? 'stop' : 'start');
     if (this.running) {
       if (accessible) this.confirm(this.l10n.t('结束记录？'), this.l10n.t('已探索的区域会保存在本机。'), this.l10n.t('结束记录'), () => this.perform('stop'));
       else this.perform('stop');
@@ -875,6 +888,11 @@ struct Index {
     if (this.panelClosing) {
       this.nextPanel = title;
       return;
+    }
+    if (title === '地图与迷雾') {
+      this.layersExpanded = false;
+      this.returningToTop = false;
+      this.fogTransparency = this.scene!.preferences.transparency;
     }
     this.panelTitle = title;
     this.showPanel = true;
@@ -1089,7 +1107,7 @@ struct Index {
     Column({ space: 5 }) {
       Stack() {
         FogSample({ white, heavy, pathWidth: this.style.width, dark: this.dark(),
-          transparency: this.scene!.preferences.transparency })
+          transparency: this.fogTransparency })
           .width('100%').height(68).borderRadius(12).clip(true).border({ width: 1, color: '#1A456183' })
       }.padding(2).width('100%')
       .border({ width: 2, radius: 16, color: this.matches(white, heavy) ? $r('app.color.blue') : Color.Transparent })
@@ -1179,33 +1197,119 @@ struct Index {
     }.height(44).width('100%').enabled(this.mapReady)
   }
 
+  private expandLayers(expanded: boolean): void {
+    if (this.layersExpanded === expanded || this.layout.layersHeight === this.layout.expandedLayersHeight) return;
+    if (!expanded && this.layersScroll.currentOffset().yOffset > 0) {
+      this.layersScroll.scrollTo({ xOffset: 0, yOffset: 0 });
+    }
+    if (this.layout.floating) {
+      this.getUIContext().animateTo({ duration: 210, curve: Curve.EaseOut }, () => { this.layersExpanded = expanded; });
+    } else {
+      this.layersExpanded = expanded;
+    }
+  }
+
+  private collapseAtTop(): void {
+    if (this.showPanel && this.panelTitle === '地图与迷雾' && this.layersExpanded &&
+      this.layersScroll.currentOffset().yOffset <= 1) this.expandLayers(false);
+  }
+
+  private sheetOptions(): SheetOptions {
+    const options: SheetOptions = {
+      preferType: SheetType.BOTTOM, height: SheetSize.FIT_CONTENT, showClose: false, backgroundColor: $r('app.color.surface'),
+      onWillDisappear: () => { this.panelClosing = true; this.showPanel = false; },
+      onDisappear: () => this.panelClosed()
+    };
+    if (this.panelTitle === '地图与迷雾') {
+      const low = this.layout.layersHeight;
+      const high = this.layout.expandedLayersHeight;
+      options.height = low;
+      options.dragBar = false;
+      options.detents = high > low ? [low, high] : [low];
+      options.detentSelection = this.layersExpanded ? high : low;
+      options.scrollSizeMode = ScrollSizeMode.CONTINUOUS;
+      options.onDetentsDidChange = (height: number) => {
+        if (this.showPanel && !this.layout.floating && this.panelTitle === '地图与迷雾') {
+          this.expandLayers(this.getUIContext().px2vp(height) > (low + high) / 2);
+        }
+      };
+    }
+    return options;
+  }
+
   @Builder
   private panel() {
-    Column() {
-      Row() {
-        Text(this.l10n.t(this.panelTitle)).fontSize(21).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
-        Blank()
-        if (this.panelTitle === '操作') {
+    if (this.panelTitle === '操作') {
+      Column({ space: 10 }) {
+        Row() {
+          Text(this.l10n.t('操作')).fontSize(21).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+          Blank()
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.xmark')).fontSize(14).fontWeight(FontWeight.Bold)
               .fontColor([$r('app.color.muted')])
           }.width(32).height(32).backgroundColor($r('app.color.canvas'))
           .accessibilityText(this.l10n.t('关闭操作面板')).onClick(() => { this.showPanel = false; })
-        } else {
-          Button(this.l10n.t('完成')).height(42).padding({ left: 12, right: 4 }).fontSize(16).fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.blue')).backgroundColor(Color.Transparent)
-            .onClick(() => { this.showPanel = false; })
-        }
-      }.width('100%').margin({ bottom: 10 })
-      if (this.panelTitle === '操作') {
+        }.width('100%')
         this.actions()
-      } else {
-        this.layers()
+      }.padding({ top: 10, bottom: this.layout.floating ? 16 : this.getUIContext().px2vp(this.bottom) + 12,
+        left: this.layout.floating ? 18 : this.getUIContext().px2vp(this.safeLeft) + 18,
+        right: this.layout.floating ? 18 : this.getUIContext().px2vp(this.safeRight) + 18 })
+      .width('100%')
+    } else {
+      this.layersPanel()
+    }
+  }
+
+  @Builder
+  private layersPanel() {
+    Column() {
+      Row() {
+        Row({ space: 8 }) {
+          Text(this.l10n.t('地图与迷雾')).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink'))
+            .maxLines(1).minFontSize(15).maxFontSize(21).flexShrink(1)
+          if (this.layout.expandedLayersHeight > this.layout.layersHeight) {
+            SymbolGlyph(this.layersExpanded ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_up'))
+              .fontSize(14).fontWeight(FontWeight.Medium).fontColor([$r('app.color.muted')])
+          }
+        }.height(42).layoutWeight(1).accessibilityGroup(true)
+        .accessibilityText(this.l10n.t(this.layout.expandedLayersHeight === this.layout.layersHeight ? '地图与迷雾' :
+          this.layersExpanded ? '收起地图选项' : '展开地图选项'))
+        .accessibilityRole(this.layout.expandedLayersHeight > this.layout.layersHeight ?
+          AccessibilityRoleType.BUTTON : AccessibilityRoleType.TEXT)
+        .focusable(this.layout.expandedLayersHeight > this.layout.layersHeight)
+        .onClick(() => this.expandLayers(!this.layersExpanded))
+        Button(this.l10n.t('完成')).height(42).padding({ left: 12, right: 4 }).fontSize(16).fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.blue')).backgroundColor(Color.Transparent)
+          .onClick(() => { this.showPanel = false; })
+      }.width('100%').padding({ top: 10, bottom: 10, left: 18, right: 18 })
+      Scroll(this.layersScroll) {
+        Column() {
+          this.layers()
+          MapEnhancements({ scene: this.scene!, style: this.style, dark: this.dark(), satellite: this.satellite,
+            transparency: $fogTransparency })
+        }.width('100%')
+      }.width('100%').layoutWeight(1).align(Alignment.Top)
+      // Let the sheet expand first. On the way back keep the fling in the list
+      // so one swipe cannot both return to the first section and dismiss it.
+      .nestedScroll({ scrollForward: NestedScrollMode.PARENT_FIRST,
+        scrollBackward: this.layersExpanded ? NestedScrollMode.SELF_ONLY : NestedScrollMode.SELF_FIRST })
+      .onScrollStart(() => { this.returningToTop = false; })
+      .onDidScroll((_: number, offset: number) => {
+        if (this.layout.floating && offset > 0) this.expandLayers(true);
+        if (offset < 0) this.returningToTop = true;
+      })
+      .onScrollStop(() => { if (this.returningToTop) this.collapseAtTop(); })
+      // Pulling down while already at the top produces no scroll delta.
+      .parallelGesture(PanGesture({ direction: PanDirection.Down, distance: 12 })
+        .onActionEnd((event: GestureEvent) => { if (event.offsetY > 12) this.collapseAtTop(); }))
+      if (!this.layout.floating) {
+        Row().width('100%').height(this.getUIContext().px2vp(this.bottom))
+          .backgroundColor(this.layersExpanded ? $r('app.color.canvas') : $r('app.color.surface'))
       }
-    }.padding({ top: 10, bottom: this.layout.floating ? 16 : this.getUIContext().px2vp(this.bottom) + 12,
-      left: this.layout.floating ? 18 : this.getUIContext().px2vp(this.safeLeft) + 18,
-      right: this.layout.floating ? 18 : this.getUIContext().px2vp(this.safeRight) + 18 })
-    .width('100%')
+    }.width('100%').height(this.layout.floating ?
+      (this.layersExpanded ? this.layout.expandedLayersHeight : this.layout.layersHeight) : '100%')
+    .padding({ left: this.layout.floating ? 0 : this.getUIContext().px2vp(this.safeLeft),
+      right: this.layout.floating ? 0 : this.getUIContext().px2vp(this.safeRight) })
   }
 
   @Builder
@@ -1264,7 +1368,7 @@ struct Index {
           this.layerSwitch(this.l10n.t('道路名称'), $r('app.media.layer_names'), 'roadNames', () => this.roadNames)
         }.layoutWeight(3)
       }.width('100%').margin({ top: 12 })
-    }.width('100%').padding({ top: 4 })
+    }.width('100%').padding({ top: 4, left: 18, right: 18, bottom: this.layout.floating ? 16 : 12 })
   }
 
   @Builder
@@ -1472,7 +1576,7 @@ struct Index {
         targetSpace: 18, width: 276, radius: 18, popupColor: $r('app.color.surface'),
         onStateChange: (event: PopupStateChangeParam) => { if (!event.isVisible) this.showSummary = false; }
       })
-      RecordButton({ running: this.running, paused: this.wifiPaused, pending: this.pending, haptics: this.recordHaptics,
+      RecordButton({ running: this.running, paused: this.wifiPaused, pending: this.pending,
         toggle: () => this.toggleRecord(false), confirmToggle: () => this.toggleRecord(true),
         hint: (text: string) => this.toast(text) })
       Row() {
@@ -1595,7 +1699,7 @@ struct Index {
             this.routeDock()
           } else {
             if (this.layout.floating && this.showPanel) {
-              Scroll() {
+              Column() {
                 this.panel()
               }.width('100%').constraintSize({ maxHeight: this.layout.panelHeight })
               .backgroundColor($r('app.color.surface')).borderRadius(16).clip(true)
@@ -1611,11 +1715,7 @@ struct Index {
       this.mapHeight = Number(area.height);
       this.scene?.displayChanged();
     })
-    .bindSheet(this.showPanel && !this.layout.floating, this.panel(), {
-      preferType: SheetType.BOTTOM, height: SheetSize.FIT_CONTENT, showClose: false, backgroundColor: $r('app.color.surface'),
-      onWillDisappear: () => { this.panelClosing = true; this.showPanel = false; },
-      onDisappear: () => this.panelClosed()
-    })
+    .bindSheet(this.showPanel && !this.layout.floating, this.panel(), this.sheetOptions())
   }
 
   @Builder
@@ -1646,7 +1746,7 @@ struct Index {
     if (mode === this.ringMode) return;
     try {
       this.store!.save('levelRing', mode);
-      this.pulses.clear();
+      this.pulses.cancelMilestones();
       this.ringMode = mode;
     } catch { this.toast(this.l10n.t('无法保存进度环样式。')); }
   }
@@ -2098,8 +2198,14 @@ struct Index {
               changed: (store: Storage) => this.databaseChanged(store) })
           } else if (name === 'Wi-Fi 自动暂停') {
             WifiSettings({ rule: this.wifi, save: (rule: IWifiRule): boolean => this.saveWifi(rule) })
-          } else if (name === '地图增强') {
-            MapEnhancements({ scene: this.scene!, style: this.style, dark: this.dark() })
+          } else if (name === '触感反馈') {
+            HapticsPage({
+              ringMode: this.ringMode, record: this.recordHaptics, fix: this.reminderOptions.fixHaptics,
+              milestone: this.milestoneEnabled,
+              changeRecord: (enabled: boolean) => this.setRecordHaptics(enabled),
+              changeFix: (enabled: boolean) => this.setReminder('fixHaptics', enabled),
+              changeMilestone: (enabled: boolean) => this.setMilestoneHaptics(enabled)
+            })
           } else if (name === '设置') {
             SettingsPage({
               appearance: this.appearance, ringMode: this.ringMode, database: this.database,
@@ -2109,8 +2215,6 @@ struct Index {
               wifi: this.wifi, satelliteOnly: this.satelliteOnly, keepScreenOn: this.keepScreenOn, active: this.running,
               reminders: this.reminderOptions, askingAlerts: this.askingAlerts,
               changeReminder: (key: Reminder, enabled: boolean) => this.setReminder(key, enabled),
-              recordHaptics: this.recordHaptics, changeHaptics: (enabled: boolean) => this.setRecordHaptics(enabled),
-              milestoneEnabled: this.milestoneEnabled, changeMilestone: (enabled: boolean) => this.setMilestoneHaptics(enabled),
               navigate: (page: string) => this.open(page),
               chooseUnits: (system: UnitSystem) => this.selectUnits(system),
               chooseLanguage: (language: Language) => this.selectLanguage(language),

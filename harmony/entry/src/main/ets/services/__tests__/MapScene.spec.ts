@@ -509,20 +509,35 @@ test('planning reduces fog temporarily and toggling live gold never discards the
   assert.deepEqual(storage.highlights, saved);
 });
 
-test('course and speed control the live camera only while following, deferring north-up until a pan finishes', async t => {
+test('editing map preferences drops unknown switches without resetting the saved selection', async t => {
+  const { storage } = await home(t);
+  storage.save('mapPreferences', JSON.stringify({ enabled: ['speedZoom', 'unused'], accuracy: 'always' }));
+  const noop = () => {};
+  const scene = new MapScene({}, storage, 0, false, 'en', noop, noop, noop, noop);
+  t.after(() => scene.destroy());
+  const prefs = scene.preferences;
+  prefs.transparency = 4;
+  scene.setPreferences(prefs);
+  const saved = JSON.parse(storage.value('mapPreferences'));
+  assert.deepEqual(saved.enabled, ['speedZoom']);
+  assert.equal(saved.accuracy, 'always');
+  assert.equal(saved.transparency, 4);
+});
+
+test('speed zoom follows the live location until the user pans, then preserves their view', async t => {
   const { scene, controller, position, events } = await home(t);
   const noop = () => {};
   const resource = Reflect.get(globalThis, '$r');
   Reflect.set(globalThis, '$r', noop);
-  const view = { ...position, bearing: 0, zoom: 12 };
+  const view = { ...position, zoom: 12 };
   Object.assign(platform.map, {
-    newCameraPosition: (next: typeof view) => next,
+    newLatLng: (target: typeof position.target, zoom: number) => ({ target, zoom }),
     rectifyCoordinate: async (_: unknown, batch: unknown[]) => batch
   });
   t.after(() => {
     if (resource === undefined) Reflect.deleteProperty(globalThis, '$r');
     else Reflect.set(globalThis, '$r', resource);
-    Reflect.deleteProperty(platform.map, 'newCameraPosition');
+    Reflect.deleteProperty(platform.map, 'newLatLng');
     Reflect.deleteProperty(platform.map, 'rectifyCoordinate');
   });
   const apply = (next: typeof view) => Object.assign(view, next);
@@ -532,20 +547,20 @@ test('course and speed control the live camera only while following, deferring n
     addCircle: async () => ({ setCenter: noop, setRadius: noop, setVisible: noop, remove: noop })
   });
   const prefs: IMapPreferences = scene.preferences;
-  prefs.enabled.push('courseUp', 'speedZoom');
+  prefs.enabled.push('speedZoom');
   scene.setPreferences(prefs);
   scene.active(true);
   scene.track(true);
-  const fix = { ...position.target, time: 10000, course: 92, speed: 15, accuracy: 5 };
+  const fix = { ...position.target, longitude: 121.51, time: 10000, speed: 15, accuracy: 5 };
   await scene.showPoint(fix, false);
-  assert.equal(view.bearing, 92);
+  assert.equal(view.target.longitude, fix.longitude);
   assert.ok(view.zoom > 12);
   events.get('cameraMoveStart')!(1);
-  assert.equal(view.bearing, 92);
+  view.zoom = 11;
   view.target = { latitude: 20, longitude: 10 };
   events.get('cameraIdle')!();
-  await scene.showPoint({ ...fix, time: 15000, course: 270 }, false);
-  assert.equal(view.bearing, 0);
+  await scene.showPoint({ ...fix, time: 15000, speed: 5 }, false);
+  assert.equal(view.zoom, 11);
   assert.deepEqual(view.target, { latitude: 20, longitude: 10 });
 });
 

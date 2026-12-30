@@ -104,28 +104,6 @@ function scene(blocks = new Map([[block, new Uint8Array(512).fill(255)]])) {
   return { layer, pan, controller, visible, images, shown, blocks, highlights, delayImages };
 }
 
-test('a rotated map covers the northern and southern corners even with a horizontal screen diagonal', async () => {
-  const map = scene();
-  const span = WORLD / 2 ** 14;
-  const north = coordinate(center, center - span * 2);
-  const south = coordinate(center, center + span * 2);
-  Object.assign(map.controller.getCameraPosition(), { bearing: 45 });
-  const region = {
-    farLeft: coordinate(center - span * 2, center),
-    nearRight: coordinate(center + span * 2, center),
-    bounds: { northeast: coordinate(center + span * 2, center - span * 2),
-      southwest: coordinate(center - span * 2, center + span * 2) }
-  };
-  map.controller.getProjection = () => ({ getVisibleRegion: () => region });
-  await map.pan(0);
-  for (const corner of [north, south]) {
-    assert.ok(map.visible().some(({ bounds }) => bounds.northeast.latitude >= corner.latitude &&
-      bounds.southwest.latitude <= corner.latitude && bounds.northeast.longitude >= corner.longitude &&
-      bounds.southwest.longitude <= corner.longitude));
-  }
-  map.layer.destroy();
-});
-
 test('reversing a short pan reuses overlays, returning from a long pan reuses the encoded track', async t => {
   const map = scene();
   const mounts = t.mock.method(map.controller, 'addImageOverlay');

@@ -17,14 +17,14 @@ export struct MapEnhancements {
   @Require @Prop dark: boolean = false;
   @State nativeLines: string[] = [];
   @State prefs: IMapPreferences = mapPreferences();
-  @State transparency: number = 2;
+  @Require @Prop satellite: boolean = false;
+  @Link transparency: number;
   private rings: AccuracyRing[] = ['always', 'poor', 'never'];
   private sizes: MapTextSize[] = ['small', 'standard', 'large'];
 
   aboutToAppear(): void {
     this.nativeLines = this.scene!.nativeLines;
     this.prefs = this.scene!.preferences;
-    this.transparency = this.prefs.transparency;
   }
 
   private save(edit: (next: IMapPreferences) => void): void {
@@ -80,6 +80,7 @@ export struct MapEnhancements {
             .fontSize(14).fontColor($r('app.color.muted'))
         }.width('100%')
         Slider({ value: this.transparency, min: 0, max: 4, step: 1 }).width('100%').height(38)
+          .sliderInteractionMode(SliderInteraction.SLIDE_AND_CLICK_UP)
           .showSteps(true).selectedColor($r('app.color.blue')).accessibilityText(this.l10n.t('迷雾透明度'))
           .onChange((value: number, mode: SliderChangeMode) => {
             this.transparency = Math.round(value);
@@ -104,18 +105,6 @@ export struct MapEnhancements {
   @Builder
   private follow() {
     SettingsSection({ title: this.l10n.t('定位与跟随') }) {
-      Row({ space: 6 }) {
-        Text(this.l10n.t('地图朝向')).minFontSize(13).maxFontSize(15)
-          .heightAdaptivePolicy(TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST)
-          .fontColor($r('app.color.ink')).layoutWeight(1)
-        Select([{ value: this.l10n.t('正北朝上') }, { value: this.l10n.t('行进方向朝上') }])
-          .value(this.l10n.t(this.prefs.enabled.includes('courseUp') ? '行进方向朝上' : '正北朝上'))
-          .selected(this.prefs.enabled.includes('courseUp') ? 1 : 0)
-          .font({ size: 14 }).fontColor($r('app.color.blue')).backgroundColor(Color.Transparent)
-          .accessibilityDescription(this.l10n.t('地图朝向'))
-          .onSelect((index: number) => this.toggle('courseUp', index === 1))
-      }.width('100%').constraintSize({ minHeight: 52 })
-      Divider().color($r('app.color.separator'))
       Row({ space: 6 }) {
         Text(this.l10n.t('跟随缩放')).minFontSize(13).maxFontSize(15)
           .heightAdaptivePolicy(TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST)
@@ -188,18 +177,12 @@ export struct MapEnhancements {
 
   build() {
     Column({ space: 18 }) {
-      this.follow()
-      this.mapDisplay()
       SettingsSection({ title: this.l10n.t('迷雾与探索') }) {
         this.fogControl()
         Divider().color($r('app.color.separator'))
         this.option('recent', '本次新增探索高亮')
       }
-      SettingsSection({ title: this.l10n.t('路线规划') }) {
-        this.option('fadeFog', '规划路线时淡化迷雾')
-        Divider().color($r('app.color.separator'))
-        this.option('unexplored', '未探索路段高亮')
-      }
+      this.mapDisplay()
       SettingsSection({ title: this.l10n.t('底图细节') }) {
         this.option('buildings', '建筑物')
         Divider().color($r('app.color.separator'))
@@ -211,16 +194,21 @@ export struct MapEnhancements {
         Divider().color($r('app.color.separator'))
         this.option('satelliteRoads', '卫星地图路网')
       }
-      SettingsSection({ title: this.l10n.t('道路与铁路') }) {
-        ForEach(mapLineStyles(this.dark || this.scene!.satellite), (line: IMapLineStyle, index: number) => {
+      SettingsSection({ title: this.l10n.t('道路与铁路增强') }) {
+        ForEach(mapLineStyles(this.dark || this.satellite), (line: IMapLineStyle, index: number) => {
           if (index > 0) {
             Divider().color($r('app.color.separator')).margin({ left: 46 })
           }
           this.choice(line)
         }, (line: IMapLineStyle) => line.feature + line.color)
       }
-      Text(this.l10n.t('关闭增强后，该类线路恢复底图原有样式。地铁与铁路的显示由「地图与迷雾」控制。'))
-        .fontSize(14).lineHeight(21).fontColor($r('app.color.muted')).padding({ left: 14, right: 14 }).width('100%')
-    }.width('100%')
+      this.follow()
+      SettingsSection({ title: this.l10n.t('路线规划') }) {
+        this.option('fadeFog', '规划路线时淡化迷雾')
+        Divider().color($r('app.color.separator'))
+        this.option('unexplored', '未探索路段高亮')
+      }
+    }.width('100%').padding({ left: 14, right: 14, top: 16, bottom: 16 })
+    .backgroundColor($r('app.color.canvas'))
   }
 }

@@ -18,7 +18,7 @@ import { bearing } from '../core/Bearing';
 import { blockView, changeView, SessionFrame } from '../core/Comparison';
 import { coordinate, distance, origin, project, WORLD } from '../core/Fog';
 import { fogAlpha } from '../core/Mist';
-import { FollowCamera, followZoom } from '../core/Tracking';
+import { followZoom, SpeedZoom } from '../core/Tracking';
 import { MistLayer } from './MistLayer';
 import { mapToWgs84, RouteLayer } from './RouteLayer';
 
@@ -36,7 +36,6 @@ interface IMapRule {
 
 const CAMERA_RETRIES = [1000, 3000, 10000];
 
-// Travel direction is transient. Reopen the saved view facing north.
 function cameraView(camera: mapCommon.CameraPosition): mapCommon.CameraPosition {
   const latitude = camera?.target?.latitude;
   const longitude = camera?.target?.longitude;
@@ -73,8 +72,7 @@ export class MapScene {
   private fog?: MistLayer;
   options: mapCommon.MapOptions;
   private follow = false;
-  private followCamera = new FollowCamera();
-  private northOnIdle = false;
+  private speedZoom = new SpeedZoom();
   private edit?: Eraser | Drawing;
   private anchor?: map.Marker;
   private anchorSerial = 0;
@@ -272,8 +270,6 @@ export class MapScene {
       this.moving = true;
       if (reason === 1 || reason === 2) {
         this.framing++;
-        // Do not cancel the user's pan by moving the camera during the gesture.
-        if (this.follow && this.settings.enabled.includes('courseUp')) this.northOnIdle = true;
         this.track(false);
       }
     });
@@ -285,9 +281,7 @@ export class MapScene {
     events.on('cameraIdle', () => {
       this.fog?.move();
       this.moving = false;
-      if (this.controller !== controller) return;
-      if (this.northOnIdle) this.faceNorth();
-      this.queueCamera();
+      if (this.controller === controller) this.queueCamera();
     });
     this.resetFog();
     this.loaded();
@@ -334,11 +328,7 @@ export class MapScene {
       throw error as Error;
     }
     this.settings = next;
-    if (before.includes('courseUp') !== after.includes('courseUp') ||
-      before.includes('speedZoom') !== after.includes('speedZoom')) {
-      this.followCamera = new FollowCamera();
-      if (before.includes('courseUp') && !after.includes('courseUp')) this.faceNorth();
-    }
+    if (before.includes('speedZoom') !== after.includes('speedZoom')) this.speedZoom = new SpeedZoom();
     this.options.scaleControlsEnabled = scale;
     this.options.mapType = type;
     if (type !== previousType) this.restoreLayers();
@@ -610,26 +600,11 @@ export class MapScene {
     this.fog?.refresh(this.store.style, keys);
   }
 
-  private faceNorth(): void {
-    this.northOnIdle = false;
-    if (!this.controller) return;
-    try {
-      const view = this.controller.getCameraPosition();
-      if (view.bearing) this.controller.moveCamera(map.newCameraPosition({ target: view.target, zoom: view.zoom, bearing: 0 }));
-    } catch (error) {
-      logCameraFailure('north', error as BusinessError);
-    }
-  }
-
   track(active: boolean): void {
     if (this.closed || this.follow === active) return;
-    this.followCamera = new FollowCamera();
-    if (active) {
-      this.northOnIdle = false;
-      this.framing++;
-    }
+    this.speedZoom = new SpeedZoom();
+    if (active) this.framing++;
     this.follow = active;
-    if (!active && !this.northOnIdle && this.settings.enabled.includes('courseUp')) this.faceNorth();
     this.onFollow(active);
   }
 
@@ -705,14 +680,11 @@ export class MapScene {
     if (this.follow) {
       const camera = controller.getCameraPosition();
       const normal = this.route?.guiding && camera.zoom < 15 ? 17 : followZoom(camera.zoom);
-      const zoom = this.settings.enabled.includes('speedZoom') ? this.followCamera.zoom(point, normal) : normal;
-      const rotate = this.settings.enabled.includes('courseUp');
-      const heading = rotate ? this.followCamera.direction(point) : 0;
-      const turn = Math.abs(((camera.bearing ?? 0) - heading + 540) % 360 - 180);
+      const zoom = this.settings.enabled.includes('speedZoom') ? this.speedZoom.zoom(point, normal) : normal;
       const jump = this.route?.guiding && distance(camera.target, position) > 2000;
-      if (jump || turn >= 1 || zoom !== camera.zoom || Math.abs(camera.target.latitude - position.latitude) > 0.000001 ||
+      if (jump || zoom !== camera.zoom || Math.abs(camera.target.latitude - position.latitude) > 0.000001 ||
         Math.abs(camera.target.longitude - position.longitude) > 0.000001) {
-        const update = rotate ? map.newCameraPosition({ target: position, zoom, bearing: heading }) : map.newLatLng(position, zoom);
+        const update = map.newLatLng(position, zoom);
         if (jump) controller.moveCamera(update);
         else controller.animateCamera(update, 420);
       }

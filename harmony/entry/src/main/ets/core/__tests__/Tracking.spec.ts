@@ -3,12 +3,12 @@ import { test } from 'node:test';
 import { reliable } from '../Fog';
 import { Localizer } from '../Localizer';
 import { satelliteReport, signalStrength } from '../Satellites';
-import { displayable, dockAccuracy, FollowCamera, followZoom, locationSignal, motionReadings } from '../Tracking';
+import { displayable, dockAccuracy, followZoom, locationSignal, motionReadings, SpeedZoom } from '../Tracking';
 
 const zh = new Localizer('zh-CN');
 
 test('speed zoom waits for sustained speed changes and ignores brief stops and unreliable fixes', () => {
-  const camera = new FollowCamera();
+  const camera = new SpeedZoom();
   const zoom = (time: number, speed: number, accuracy = 5) =>
     camera.zoom({ latitude: 1, longitude: 1, time, speed, accuracy }, 13.5);
   assert.equal(zoom(0, NaN), 13.5);
@@ -25,20 +25,6 @@ test('speed zoom waits for sustained speed changes and ignores brief stops and u
   assert.equal(zoom(18000, 0, 90), drive);
   assert.equal(zoom(19000, 16), drive);
   assert.equal(zoom(60000, 1.2), walk);
-});
-
-test('course up follows travel through north by the short arc and stays still when location drifts', () => {
-  const camera = new FollowCamera();
-  const heading = (course: number, speed = 4, accuracy = 5) =>
-    camera.direction({ latitude: 1, longitude: 1, time: 0, course, speed, accuracy });
-  assert.equal(heading(150, 0), 0);
-  assert.equal(heading(354), 354);
-  const north = heading(4);
-  assert.ok(north > 354 || north < 4);
-  assert.equal(heading(180, 0.5), north);
-  assert.equal(heading(180, 8, 150), north);
-  assert.equal(heading(NaN), north);
-  assert.equal(heading(90), 90);
 });
 
 test('following zooms in from the world view but keeps exact city and street zoom levels', () => {

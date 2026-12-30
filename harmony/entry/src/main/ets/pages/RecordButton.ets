@@ -1,7 +1,5 @@
 import type { AnimatorResult } from '@kit.ArkUI';
-import { hilog } from '@kit.PerformanceAnalysisKit';
 import { Localizer } from '../core/Localizer';
-import { vibrate } from '../services/Haptics';
 
 const HOLD_MS = 650;
 
@@ -10,7 +8,6 @@ export struct RecordButton {
   @StorageProp('fowLanguage') l10n: Localizer = new Localizer();
   @Require @Prop @Watch('resetHold') running: boolean = false;
   @Require @Prop @Watch('resetHold') pending: boolean = false;
-  @Require @Prop haptics: boolean = true;
   @Prop paused: boolean = false;
   @Require toggle: () => void = () => {};
   @Require confirmToggle: () => void = () => {};
@@ -91,9 +88,6 @@ export struct RecordButton {
         .onAction(() => {
           if (!this.holding || this.pending) return;
           this.resetHold();
-          if (this.haptics) {
-            vibrate(this.running ? 'stop' : 'start').catch(() => hilog.warn(0, 'Fow', 'Record button haptics unavailable'));
-          }
           this.toggle();
         }),
       TapGesture().onAction(() => { if (!this.pending) this.hint(this.label()); })))
