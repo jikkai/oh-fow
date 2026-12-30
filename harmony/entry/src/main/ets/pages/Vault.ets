@@ -184,8 +184,8 @@ export struct Vault {
       const previous = level(this.store().area).rank;
       this.store().restore(plan, this.replace);
       const rank = level(this.store().area).rank;
-      this.restored(plan);
       this.paths.clear();
+      this.restored(plan);
       const status = this.replace ? this.l10n.t('已替换本机数据') : this.l10n.t('已合并新增区域');
       this.toast(rank > previous ? this.l10n.t('{0}，已升至 {1} 级', status, rank) : status);
     });

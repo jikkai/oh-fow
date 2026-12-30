@@ -1,5 +1,6 @@
 import type { TestContext } from 'node:test';
 import type { IMapPreferences } from '../../core/Appearance';
+import type { IPoint } from '../../core/Fog';
 import type { ITile } from '../../core/Mist';
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
@@ -159,6 +160,38 @@ test('exploration uses corrected extreme points and viewport padding, and ignore
   scene.setDatabase(storage.createDatabase('Other'));
   await pending;
   assert.equal(move.mock.callCount(), 3);
+});
+
+test('returning to experiment results restores the search area and ignores a late finding lookup', async t => {
+  const { scene, storage, position, controller, idle, save } = await home(t);
+  const original = structuredClone(position);
+  const blocks = new Map<number, Uint8Array>();
+  reveal(new Map(), blocks, { x: WORLD / 2, y: WORLD / 2 });
+  storage.persist(storage.session, blocks, explored(blocks));
+  save.mock.resetCalls();
+  const pending = Promise.withResolvers<void>();
+  Object.assign(platform.map, {
+    newLatLng: (target: IPoint, zoom: number) => ({ target, zoom }),
+    rectifyCoordinate: async (_: unknown, points: { location: IPoint }[]) => {
+      await pending.promise;
+      return points;
+    }
+  });
+  t.after(() => {
+    Reflect.deleteProperty(platform.map, 'rectifyCoordinate');
+    Reflect.deleteProperty(platform.map, 'newLatLng');
+  });
+  scene.beginResultPreview();
+  const focus = scene.focusExploration({ top: 0, bottom: 0, left: 0, right: 0 }, coordinate(WORLD / 2, WORLD / 2));
+  position.target.latitude += 1;
+  position.zoom = 17;
+  idle();
+  t.mock.timers.tick(800);
+  assert.equal(save.mock.callCount(), 0);
+  scene.endResultPreview();
+  pending.resolve();
+  await focus;
+  assert.deepEqual(controller.moveCamera.mock.calls.map(call => call.arguments[0]), [original]);
 });
 
 test('changing languages updates the attached map without saving a new camera position', async t => {

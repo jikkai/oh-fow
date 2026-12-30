@@ -49,6 +49,7 @@ import { emptySession, Storage } from '../services/Storage';
 import { DatabasesPage } from './DatabasesPage';
 import { DrawingPanel } from './DrawingPanel';
 import { EraserPanel } from './EraserPanel';
+import { ExperimentResults, ExperimentsPage } from './ExperimentsPage';
 import { ExplorationCalendar } from './ExplorationCalendar';
 import { ExplorationMap } from './ExplorationMap';
 import { ProgressNotice, showNotice } from './Feedback';
@@ -93,8 +94,11 @@ struct Index {
   @State ringMode: RingMode = '本级放大';
   @State following: boolean = false;
   @State editing: boolean = false;
+  @State reviewTitle: string = '';
   private edit?: Eraser | Drawing;
   @State planning: boolean = false;
+  @State showRouteGain: boolean = false;
+  @State preferExploration: boolean = false;
   @State insertBefore: number = 0;
   @State mapHeight: number = 640;
   @State routeHeight: number = 0;
@@ -181,6 +185,9 @@ struct Index {
       if (this.foreground && this.ready) this.toast(this.l10n.t('无法调整屏幕常亮状态。'));
     });
   private paths: NavPathStack = new NavPathStack();
+  private experimentScroll: Scroller = new Scroller();
+  private experimentPaths: string[] = [];
+  @State experimentResults: ExperimentResults = new ExperimentResults();
   private scene?: MapScene;
   private store?: Storage;
   private recorder?: Recorder;
@@ -258,6 +265,8 @@ struct Index {
     this.milestoneEnabled = store.value('milestoneHaptics') === '1';
     this.keepScreenOn = store.value('keepScreenOn') === '1';
     this.recordHaptics = store.value('recordHaptics') !== '0';
+    this.showRouteGain = store.value('routeGain') === '1';
+    this.preferExploration = store.value('preferExploration') === '1';
     this.satelliteOnly = store.value('satelliteOnly') === '1';
     this.transit = store.value('transit') === '1';
     this.roadNames = store.value('roadNames') === '1';
@@ -846,6 +855,7 @@ struct Index {
       return;
     }
     this.showPanel = false;
+    if (page === '实验功能') this.experimentResults = new ExperimentResults();
     this.paths.pushPath({ name: page });
   }
 
@@ -919,9 +929,47 @@ struct Index {
     return white === this.style.white && heavy === this.style.heavy;
   }
 
-  private beginRoute(): void {
-    if (!this.mapReady || this.pending || this.session.active) return;
-    this.draft = new RouteDraft();
+  // Planning and editing share the home map. Keep its caller until that tool
+  // actually closes, including while navigation or the import preview is open.
+  private leaveExperiments(): void {
+    this.experimentPaths = this.paths.getAllPathName();
+    this.experimentResults.offset = Math.max(0, this.experimentScroll.currentOffset().yOffset);
+    this.scene!.beginResultPreview();
+    this.paths.clear();
+  }
+
+  private returnToExperiments(): void {
+    if (!this.experimentPaths.length) return;
+    this.scene!.endResultPreview();
+    this.experimentScroll = new Scroller();
+    for (const name of this.experimentPaths) this.paths.pushPath({ name }, false);
+    this.experimentPaths = [];
+  }
+
+  private reviewFinding(point: IPoint, title: string): void {
+    if (!this.mapReady) {
+      this.toast(this.l10n.t('地图尚未就绪。'));
+      return;
+    }
+    if (this.pending || this.session.active || this.editing || this.planning) return;
+    this.leaveExperiments();
+    this.reviewTitle = title;
+    this.editing = true;
+    this.mapVisibility();
+    this.insetsChanged();
+    this.scene!.focusExploration({ left: 0, right: 0, top: 0, bottom: 0 }, point)
+      .catch(() => { if (this.reviewTitle) this.toast(this.l10n.t('无法显示探索位置。')); });
+  }
+
+  private beginRoute(route?: IRoute): void {
+    if (!this.mapReady || this.pending || this.session.active || this.planning || this.editing) return;
+    try {
+      this.draft = route ? RouteDraft.walk(route) : new RouteDraft();
+    } catch {
+      this.toast(this.l10n.t('未找到可用路线，请调整选点。'));
+      return;
+    }
+    if (route) this.leaveExperiments();
     this.showPanel = false;
     this.planning = true;
     this.insetsChanged();
@@ -934,6 +982,7 @@ struct Index {
     this.planning = false;
     this.routeHeight = 0;
     this.insetsChanged();
+    this.returnToExperiments();
   }
 
   private guideRoute(route: IRoute): void {
@@ -977,7 +1026,7 @@ struct Index {
       }
       return;
     }
-    if (this.draft?.points.length && !this.draft.exported) {
+    if (this.draft?.unsaved) {
       this.confirm(this.l10n.t('放弃路线？'), this.l10n.t('尚未导出或导入的路线将丢失。'), this.l10n.t('放弃'), () => this.finishRoute());
     } else this.finishRoute();
   }
@@ -1000,7 +1049,7 @@ struct Index {
       this.open('导入轨迹');
       if (!plan.diff.added) this.toast(this.l10n.t('这条路线已全部探索。'));
     } else if (await this.store!.exportTrack(this.ctx, gpx)) {
-      draft.exported = true;
+      draft.unsaved = false;
       this.toast(this.l10n.t('已导出 GPX'));
     }
   }
@@ -1032,6 +1081,7 @@ struct Index {
     this.showPanel = false;
     const store = this.store!;
     this.edit = draw ? new Drawing(store.blocks, store.revision) : new Eraser(store.blocks, store.revision);
+    this.reviewTitle = '';
     this.editing = true;
     this.mapVisibility();
     this.insetsChanged();
@@ -1042,10 +1092,12 @@ struct Index {
     this.scene!.setDrawing(false);
     this.scene!.previewEdit();
     this.edit = undefined;
+    this.reviewTitle = '';
     this.editing = false;
     this.insetsChanged();
     this.mapVisibility();
     this.sync();
+    this.returnToExperiments();
   }
 
   private cancelEdit(): void {
@@ -1646,6 +1698,7 @@ struct Index {
   private routeDock() {
     Column({ space: 8 }) {
       RoutePanel({ scene: this.scene!, draft: this.draft!, insertBefore: $insertBefore, busy: !!this.vault.busy || this.pending,
+        blocks: this.store!.blocks, showGain: this.showRouteGain, compareRoutes: this.preferExploration,
         mapHeight: this.mapHeight, panelHeight: this.mapPadding(), panelLeft: this.sideInset(), guidance: this.guidance,
         floating: this.layout.floating,
         guide: (route: IRoute) => this.guideRoute(route), close: () => this.exitRoute(),
@@ -1669,6 +1722,35 @@ struct Index {
   }
 
   @Builder
+  private findingDock() {
+    Column({ space: 6 }) {
+      Row({ space: 10 }) {
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 4 }) {
+            SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(14).fontColor([$r('app.color.blue')])
+            Text(this.l10n.t('返回列表')).fontSize(14).fontColor($r('app.color.blue'))
+          }
+        }.height(40).padding({ left: 2, right: 6 }).backgroundColor(Color.Transparent)
+          .accessibilityText(this.l10n.t('返回列表')).onClick(() => this.cancelEdit())
+        Text(this.reviewTitle).fontWeight(FontWeight.Medium).fontColor($r('app.color.ink')).textAlign(TextAlign.End)
+          .minFontSize(12).maxFontSize(15).maxLines(2).layoutWeight(1)
+      }.width('100%')
+      Row({ space: 10 }) {
+        Button(this.l10n.t('补绘')).height(42).layoutWeight(1).borderRadius(12).fontSize(15)
+          .backgroundColor($r('app.color.soft')).fontColor($r('app.color.blue')).onClick(() => this.beginEdit(true))
+        Button(this.l10n.t('擦除')).height(42).layoutWeight(1).borderRadius(12).fontSize(15)
+          .backgroundColor($r('app.color.canvas')).fontColor($r('app.color.red')).onClick(() => this.beginEdit(false))
+      }.width('100%').enabled(this.mapReady && !this.pending)
+    }.width(this.layout.floating ? this.layout.dockWidth : '100%').backgroundColor($r('app.color.surface'))
+      .borderRadius({ topLeft: 16, topRight: 16, bottomLeft: this.layout.floating ? 16 : 0, bottomRight: this.layout.floating ? 16 : 0 })
+      .padding({ left: 16 + (this.layout.floating ? 0 : this.getUIContext().px2vp(this.safeLeft)),
+        right: 16 + (this.layout.floating ? 0 : this.getUIContext().px2vp(this.safeRight)),
+        top: 4, bottom: 12 + (this.layout.floating ? 0 : this.getUIContext().px2vp(this.bottom)) })
+      .margin({ left: this.layout.dockLeft, bottom: this.layout.dockBottom })
+      .shadow({ radius: 15, color: '#24112338', offsetY: -1 })
+  }
+
+  @Builder
   private mapPage() {
     Stack({ alignContent: Alignment.BottomStart }) {
       ForEach([this.mapGeneration], (_generation: number) => {
@@ -1686,7 +1768,9 @@ struct Index {
           .onClick(() => this.dismissDockPopups())
       }
       if (this.editing) {
-        if (this.edit instanceof Drawing) {
+        if (this.reviewTitle) {
+          this.findingDock()
+        } else if (this.edit instanceof Drawing) {
           DrawingPanel({ edit: this.edit as Drawing, scene: this.scene!, busy: !!this.vault.busy, floating: this.layout.floating,
             save: () => this.saveEdit(), cancel: () => this.cancelEdit(), exportTrack: () => this.exportDrawing() })
         } else {
@@ -2175,7 +2259,7 @@ struct Index {
 
   @Builder
   private pageContents(name: string) {
-      Scroll() {
+      Scroll(name === '实验功能' ? this.experimentScroll : undefined) {
         Column({ space: name === '定位' ? 10 : 14 }) {
           if (VAULT_PAGES.includes(name)) {
             Vault({
@@ -2198,6 +2282,12 @@ struct Index {
               changed: (store: Storage) => this.databaseChanged(store) })
           } else if (name === 'Wi-Fi 自动暂停') {
             WifiSettings({ rule: this.wifi, save: (rule: IWifiRule): boolean => this.saveWifi(rule) })
+          } else if (name === '实验功能') {
+            ExperimentsPage({ results: this.experimentResults, store: this.store!, scene: this.scene!, locked: this.pending || this.session.active,
+              mapReady: this.mapReady, showGain: $showRouteGain, prefer: $preferExploration,
+              plan: (route: IRoute) => this.beginRoute(route),
+              review: (point: IPoint, title: string) => this.reviewFinding(point, title)
+            })
           } else if (name === '触感反馈') {
             HapticsPage({
               ringMode: this.ringMode, record: this.recordHaptics, fix: this.reminderOptions.fixHaptics,
@@ -2232,7 +2322,7 @@ struct Index {
             this.note(this.l10n.t('Wi-Fi 自动暂停仅在本机匹配已连接网络的名称。卫星信息和定位详情不会写入存档。'))
             this.note(this.l10n.t('记录期间可查看最近 20 个断轨区间。断点坐标只保留在内存中，结束记录后清除。'))
             this.note(this.l10n.t('华为地图服务会加载当前视野内的底图。网络异常时仍可记录有效位置。'))
-            this.note(this.l10n.t('路线规划会将所选地点发给华为地图计算路线。'))
+            this.note(this.l10n.t('路线规划会将所选地点发给华为地图。查找附近道路还会发送地图中心和周边采样点，探索优先可能发送临时途经点。'))
             this.note(this.l10n.t('沿线导航在本机比对当前位置与路线。只有主动开启记录，实际走过的区域才会消雾。'))
             this.note(this.l10n.t('WebDAV 只向你指定的目录上传 FWSS。文件可还原探索区域，请限制目录访问权限。'))
             this.row(this.l10n.t('管理备份'), '', () => this.open('存档与备份'))
@@ -2249,6 +2339,7 @@ struct Index {
           top: name === '定位' || name === '设置' || VAULT_PAGES.includes(name) ? 8 : 14, left: 16, right: 16,
           bottom: name === '定位' ? 12 : name === '探索' || name === '设置' || VAULT_PAGES.includes(name) ? 14 : 48 })
       }.width('100%').height('100%').align(Alignment.Top)
+      .initialOffset({ yOffset: name === '实验功能' ? this.experimentResults.offset : 0 })
       .scrollBar(name === '探索' ? BarState.Off : BarState.Auto)
   }
 

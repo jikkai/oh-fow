@@ -4,8 +4,15 @@ import { strict as assert } from 'node:assert';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { project, reveal } from '../../core/Fog';
 import { parseGpx } from '../../core/Gpx';
 import { RouteDraft } from '../../core/Route';
+
+interface IRoadQuery {
+  origins: IPoint[];
+  destination: IPoint;
+  alternatives?: boolean;
+}
 
 interface IQuery {
   origin: IPoint;
@@ -19,6 +26,9 @@ const platform = {
   map: { rectifyCoordinate: async (_: unknown, batch: { location: IPoint }[]) => batch },
   navi: {
     TransitMode: { BUS: 'bus', SUBWAY: 'subway' },
+    getWalkingRoutes: async (_: unknown, _query: IRoadQuery): Promise<unknown> => ({}),
+    getCyclingRoutes: async (_: unknown, _query: IRoadQuery): Promise<unknown> => ({}),
+    getDrivingRoutes: async (_: unknown, _query: IRoadQuery): Promise<unknown> => ({}),
     getTransitRoutes: async (_: unknown, _query: IQuery): Promise<unknown> => ({})
   },
   util: { TextEncoder: class { encodeInto(text: string) { return new TextEncoder().encode(text); } } }
@@ -32,7 +42,7 @@ const hooks = registerHooks({
     return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(source) };
   }
 });
-const { RouteLayer } = await import(new URL('../RouteLayer.ets', import.meta.url).href);
+const { RouteLayer, nearbyRoads } = await import(new URL('../RouteLayer.ets', import.meta.url).href);
 hooks.deregister();
 Reflect.deleteProperty(globalThis, key);
 
@@ -160,4 +170,106 @@ test('transit starts the next leg after the earlier bus and refreshes times on a
   const xml = new TextDecoder().decode(await layer.gpx(rerouted!));
   assert.equal(parseGpx(xml).segments, 3);
   assert.match(xml, /lon="121\.00200000"[\s\S]*lon="121\.00100000"/);
+});
+
+function providerRoad(polyline: IPoint[], meters: number, seconds: number, roadName = '') {
+  return { steps: [{ roads: [{ polyline, roadName, distance: meters, duration: seconds }] }] };
+}
+
+test('walking suggestions open the exact sampled route without another request and stop after cancellation', async t => {
+  const service = t.mock.method(platform.navi, 'getWalkingRoutes', async (_: unknown, query: IRoadQuery) => {
+    return { routes: [providerRoad([query.origins[0], query.destination], 840, 690, 'Loop')] };
+  });
+  const roads = await nearbyRoads({}, a, new Map(), () => true);
+  assert.equal(roads.length, 1);
+  assert.equal(roads[0].name, 'Loop');
+  const draft = RouteDraft.walk(roads[0].route);
+  assert.deepEqual(await draft.plan(async () => { throw new Error('already planned'); }), roads[0].route);
+  assert.deepEqual(draft.points, roads[0].route.segments[0]);
+  const old = service.mock.callCount();
+  assert.deepEqual(await nearbyRoads({}, a, new Map(), () => service.mock.callCount() === old), []);
+  assert.equal(service.mock.callCount(), old + 1);
+});
+
+test('driving compares corrected alternatives against the saved bitmap, preserving the original and each stop', async t => {
+  const draft = new RouteDraft();
+  const editor = new RouteLayer({}, {}, () => {});
+  const blocks = new Map<number, Uint8Array>();
+  const midpoint = { latitude: 31.0002, longitude: 121.0005 };
+  t.mock.method(platform.navi, 'getDrivingRoutes', async (_: unknown, query: IRoadQuery) => {
+    if (!query.alternatives) {
+      const line = [query.origins[0], query.destination];
+      return { routes: [providerRoad(line, query.origins[0] === a ? 150 : 100, 20)] };
+    }
+    return { routes: [providerRoad([a, b], 150, 20), providerRoad([a, d, b], 220, 22), providerRoad([a, d, b], 190, 0),
+      providerRoad([a, midpoint, b], 160, 21)] };
+  });
+  draft.select('驾车');
+  draft.add(a);
+  draft.add(c);
+  draft.add(b, 1);
+  reveal(new Map(), blocks, project(a), project(b));
+  reveal(new Map(), blocks, project(b), project(c));
+  const base = await draft.plan(editor.directions);
+  const found = await editor.explore(draft, base, blocks);
+  assert.deepEqual(found.segments, [[a, midpoint, b, c]]);
+  assert.equal(found.meters, 260);
+  assert.ok((await editor.gains(found, blocks)).area > (await editor.gains(base, blocks)).area);
+  assert.deepEqual(await draft.plan(editor.directions), base);
+  assert.deepEqual(draft.points, [a, b, c]);
+  draft.undo();
+  assert.deepEqual(draft.points, [a, c]);
+});
+
+test('cycling uses connected service geometry, ignores a failed probe and never leaks a stale result after clear', async t => {
+  const end = { longitude: 121.005, latitude: 31 };
+  const draft = new RouteDraft();
+  draft.select('骑行');
+  draft.add(a);
+  draft.add(end);
+  const editor = new RouteLayer({}, {}, () => {});
+  const base = await draft.plan(async () => ({ segments: [[a, end]], meters: 500, seconds: 120 }));
+  const blocks = new Map<number, Uint8Array>();
+  reveal(new Map(), blocks, project(a), project(end));
+  const provider = t.mock.method(platform.navi, 'getCyclingRoutes', async (_: unknown, q: IRoadQuery) => {
+    if (q.destination.latitude < a.latitude) throw new Error('unavailable');
+    return { routes: [providerRoad([q.origins[0], q.destination], 261, 64)] };
+  });
+  const result = await editor.explore(draft, base, blocks);
+  assert.equal(result.meters, 522);
+  assert.equal(result.segments[0].length, 3);
+  provider.mock.mockImplementation(async (_: unknown, q: IRoadQuery) => ({
+    routes: [providerRoad([q.origins[0], q.destination], 261, q.destination === end ? 0 : 64)]
+  }));
+  assert.equal(await editor.explore(draft, base, blocks), undefined);
+  const pause = Promise.withResolvers<void>();
+  provider.mock.mockImplementationOnce(async () => {
+    await pause.promise;
+    return { routes: [providerRoad([a, d], 218, 58)] };
+  });
+  const pending = editor.explore(draft, base, blocks);
+  await setImmediate();
+  editor.clear();
+  const calls = provider.mock.callCount();
+  pause.resolve();
+  assert.equal(await pending, undefined);
+  assert.equal(provider.mock.callCount(), calls);
+});
+
+test('a quota error stops nearby sampling without implying there are no unexplored roads', async t => {
+  const service = t.mock.method(platform.navi, 'getWalkingRoutes', async () => { throw { code: 1002600006 }; });
+  await assert.rejects(nearbyRoads({}, a, new Map(), () => true), /调用限额/);
+  assert.equal(service.mock.callCount(), 1);
+});
+
+test('quota failures after a filtered sample and while comparing detours stop new requests and reach the user', async t => {
+  const service = t.mock.method(platform.navi, 'getWalkingRoutes', async () => { throw { code: 1002600006 }; });
+  service.mock.mockImplementationOnce(async () => ({ routes: [providerRoad([a, c], 2100, 1200)] }));
+  await assert.rejects(nearbyRoads({}, a, new Map(), () => true), /调用限额/);
+  assert.equal(service.mock.callCount(), 2);
+  const base = { segments: [[a, { latitude: 31, longitude: 121.01 }]], meters: 1100, seconds: 810 };
+  const draft = RouteDraft.walk(base);
+  const layer = new RouteLayer({}, {}, () => {});
+  await assert.rejects(layer.explore(draft, base, new Map()), /调用限额/);
+  assert.equal(service.mock.callCount(), 3);
 });

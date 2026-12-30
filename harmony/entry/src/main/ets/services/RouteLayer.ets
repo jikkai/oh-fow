@@ -1,13 +1,15 @@
 import type { common } from '@kit.AbilityKit';
 import type { BusinessError } from '@kit.BasicServicesKit';
 import type { IFix, IPoint } from '../core/Fog';
-import type { IRoute, ITransitStep, RouteMode } from '../core/Route';
+import type { IRoute, ITransitStep, RouteDraft, RouteMode } from '../core/Route';
+import type { INearbyRoad, IRouteGain } from '../core/RouteExploration';
 import type { IGuidance } from '../core/RouteGuidance';
 import { util } from '@kit.ArkTS';
 import { map, mapCommon, navi } from '@kit.MapKit';
 import { distance } from '../core/Fog';
 import { encodeGpx } from '../core/Gpx';
 import { routeCoverage, routeSegments, toWgs84 } from '../core/Route';
+import { detourPoints, distinctRoads, nearbyRoad, offsetPoint, routeGain, withinDetour } from '../core/RouteExploration';
 import { RouteGuidance } from '../core/RouteGuidance';
 
 const ROUTE_COLOR = 0xFF0068F1;
@@ -89,6 +91,99 @@ export async function mapToWgs84(context: common.UIAbilityContext, segments: IPo
   });
 }
 
+function serviceUnavailable(error: Error): boolean {
+  return error.message === '路线服务已达调用限额，请稍后重试。' ||
+    error.message === '华为路线服务未授权，暂时无法规划路线。' ||
+    error.message === '无法连接地图服务，请检查网络。';
+}
+
+interface IRoadPlan {
+  route: IRoute;
+  lines: IPoint[][];
+  names: string[];
+}
+
+function parsePlan(route: navi.Route): IRoadPlan {
+  let lines: IPoint[][] = [];
+  let names: string[] = [];
+  let meters = 0;
+  let seconds = 0;
+  for (const step of route.steps) {
+    for (const road of step.roads) {
+      lines.push(road.polyline);
+      names.push(road.roadName?.trim() ?? '');
+      meters += road.distance;
+      seconds += road.duration;
+    }
+  }
+  if (!lines.length || lines.some(line => line.length < 2)) {
+    if (!route.overviewPolyline?.length) throw new Error('地图未返回完整路线，请调整选点。');
+    lines = [route.overviewPolyline];
+    names = [''];
+  }
+  if (!Number.isFinite(meters) || meters <= 0) throw new Error('未找到可用路线，请调整选点。');
+  if (!Number.isFinite(seconds) || seconds < 0) seconds = 0;
+  return { lines, names, route: { segments: routeSegments(lines), meters, seconds } };
+}
+
+async function roadPlans(context: common.UIAbilityContext, mode: RouteMode, start: IPoint, end: IPoint,
+  alternatives: boolean = false): Promise<IRoadPlan[]> {
+  const params: navi.DrivingRouteParams = { origins: [start], destination: end };
+  let result: navi.RouteResult;
+  try {
+    if (mode === '步行') result = await navi.getWalkingRoutes(context, params);
+    else if (mode === '骑行') result = await navi.getCyclingRoutes(context, params);
+    else {
+      params.alternatives = alternatives;
+      result = await navi.getDrivingRoutes(context, params);
+    }
+  } catch (error) {
+    throw new Error(routeError(Number((error as BusinessError).code)));
+  }
+  if (!result.routes?.length) throw new Error('未找到可用路线，请调整选点。');
+  if (!alternatives) return [parsePlan(result.routes[0])];
+  const plans: IRoadPlan[] = [];
+  for (const option of result.routes) {
+    try { plans.push(parsePlan(option)); } catch { /* Skip incomplete alternatives. */ }
+  }
+  return plans;
+}
+
+export async function nearbyRoads(context: common.UIAbilityContext, center: IPoint, blocks: Map<number, Uint8Array>,
+  active: () => boolean): Promise<INearbyRoad[]> {
+  const roads: INearbyRoad[] = [];
+  let checked = 0;
+  let failure: Error | undefined;
+  for (let i = 0; i < 8; i++) {
+    if (!active()) return [];
+    const angle = i * Math.PI / 4;
+    const end = offsetPoint(center, 800 * Math.sin(angle), 800 * Math.cos(angle));
+    try {
+      const plan = (await roadPlans(context, '步行', center, end))[0];
+      if (!active()) return [];
+      if (plan.route.meters > 1800) { checked++; continue; }
+      const all: IPoint[] = [];
+      for (const line of plan.lines) for (const p of line) all.push(p);
+      const fixed = (await mapToWgs84(context, [all], active))[0];
+      if (!active()) return [];
+      let offset = 0;
+      const wgs = plan.lines.map((line: IPoint[]): IPoint[] => {
+        const part = fixed.slice(offset, offset + line.length);
+        offset += line.length;
+        return part;
+      });
+      const road = nearbyRoad(center, plan.route, plan.names, plan.lines, wgs, blocks);
+      if (road) roads.push(road);
+      checked++;
+    } catch (error) {
+      failure = error as Error;
+      if (serviceUnavailable(failure)) break;
+    }
+  }
+  if (failure && (!checked || (!roads.length && serviceUnavailable(failure)))) throw failure;
+  return distinctRoads(roads);
+}
+
 export class RouteLayer {
   private context: common.UIAbilityContext;
   private controller: map.MapComponentController;
@@ -97,7 +192,8 @@ export class RouteLayer {
   private lines: map.MapPolyline[] = [];
   private outlines: map.MapPolyline[] = [];
   private blocks?: Map<number, Uint8Array>;
-  private corrected?: IPoint[][];
+  private correctedSegments?: IPoint[][];
+  private correction?: Promise<IPoint[][]>;
   private strokes: map.MapPolyline[] = [];
   private width = 0;
   private guide?: RouteGuidance;
@@ -136,34 +232,60 @@ export class RouteLayer {
       }
       throw new Error('未找到不含地铁的完整公交路线，请调整选点。');
     }
-    const params: navi.RouteParams = { origins: [start], destination: end };
-    let result: navi.RouteResult;
-    try {
-      if (mode === '步行') result = await navi.getWalkingRoutes(this.context, params);
-      else if (mode === '骑行') result = await navi.getCyclingRoutes(this.context, params);
-      else result = await navi.getDrivingRoutes(this.context, params);
-    } catch (error) {
-      const code = Number((error as BusinessError).code);
-      throw new Error(routeError(code));
-    }
-    const route = result.routes[0];
-    if (!route) throw new Error('未找到可用路线，请调整选点。');
-    const lines: IPoint[][] = [];
-    let meters = 0;
-    let seconds = 0;
-    for (const step of route.steps) {
-      for (const road of step.roads) {
-        lines.push(road.polyline);
-        meters += road.distance;
-        seconds += road.duration;
+    return (await roadPlans(this.context, mode, start, end))[0].route;
+  };
+
+  async gains(route: IRoute, blocks: Map<number, Uint8Array>): Promise<IRouteGain> {
+    const wgs = await this.coordinates(route);
+    return routeGain(wgs, route.meters, blocks);
+  }
+
+  async explore(draft: RouteDraft, original: IRoute, blocks: Map<number, Uint8Array>): Promise<IRoute | undefined> {
+    const id = this.generation;
+    const active = (): boolean => id === this.generation;
+    const base = await this.gains(original, blocks);
+    if (!active()) return undefined;
+    const options = await draft.alternatives(async (mode: RouteMode, a: IPoint, b: IPoint): Promise<IRoute[]> => {
+      if (mode === '驾车') {
+        const plans = await roadPlans(this.context, mode, a, b, true);
+        return plans.map(plan => plan.route);
+      }
+      const routes: IRoute[] = [];
+      let failure: Error | undefined;
+      for (const via of detourPoints(a, b)) {
+        if (!active()) return [];
+        try {
+          const left = await this.directions(mode, a, via);
+          if (!active()) return [];
+          const right = await this.directions(mode, via, b);
+          const tail = left.segments[left.segments.length - 1];
+          if (distance(tail[tail.length - 1], right.segments[0][0]) > 20) continue;
+          const seconds = left.seconds > 0 && right.seconds > 0 ? left.seconds + right.seconds : 0;
+          routes.push({ meters: left.meters + right.meters, seconds,
+            segments: routeSegments(left.segments.concat(right.segments)) });
+        } catch (error) {
+          failure = error as Error;
+          if (serviceUnavailable(failure)) break;
+        }
+      }
+      if (!routes.length && failure) throw failure;
+      return routes;
+    });
+    let best: IRoute | undefined;
+    let area = base.area;
+    for (const option of options) {
+      if (!active()) return undefined;
+      if (!withinDetour(original, option)) continue;
+      const wgs = await mapToWgs84(this.context, option.segments, active);
+      if (!active()) return undefined;
+      const gain = routeGain(wgs, option.meters, blocks);
+      if (gain.area > area + 0.01) {
+        best = option;
+        area = gain.area;
       }
     }
-    if (!lines.length || lines.some(line => line.length < 2)) {
-      if (!route.overviewPolyline?.length) throw new Error('地图未返回完整路线，请调整选点。');
-      return { segments: routeSegments([route.overviewPolyline]), meters, seconds };
-    }
-    return { segments: routeSegments(lines), meters, seconds };
-  };
+    return best;
+  }
 
   async gpx(route: IRoute): Promise<Uint8Array> {
     const segments = await mapToWgs84(this.context, route.segments);
@@ -180,7 +302,8 @@ export class RouteLayer {
     this.lines = [];
     this.strokes = [];
     this.outlines = [];
-    this.corrected = undefined;
+    this.correctedSegments = undefined;
+    this.correction = undefined;
   }
 
   get guiding(): boolean { return !!this.guide; }
@@ -299,15 +422,24 @@ export class RouteLayer {
 
   // Keep the blue/teal mode strokes and navigation progress independent of
   // coverage. Slow correction must never delay navigation or recolor a new plan.
+  private coordinates(route: IRoute): Promise<IPoint[][]> {
+    if (!this.correction || this.correctedSegments !== route.segments) {
+      const id = this.generation;
+      this.correctedSegments = route.segments;
+      this.correction = mapToWgs84(this.context, route.segments, () => id === this.generation).catch((error: Error) => {
+        if (id === this.generation && this.correctedSegments === route.segments) this.correction = undefined;
+        throw error;
+      });
+    }
+    return this.correction;
+  }
+
   private async highlight(route: IRoute, id: number): Promise<void> {
     if (!this.blocks?.size) return;
-    if (!this.corrected) {
-      const corrected = await mapToWgs84(this.context, route.segments, () => id === this.generation);
-      if (id !== this.generation) return;
-      this.corrected = corrected;
-    }
+    const corrected = await this.coordinates(route);
+    if (id !== this.generation) return;
     for (let i = 0; i < route.segments.length; i++) {
-      const part = routeCoverage(route.segments[i], this.corrected[i], this.blocks);
+      const part = routeCoverage(route.segments[i], corrected[i], this.blocks);
       this.outlines[i].setPoints(part.points);
       const colors = part.unexplored.map(fresh => fresh ? UNEXPLORED_COLOR : OUTLINE_COLOR);
       // Map Kit requires at least two entries and ignores surplus colors.

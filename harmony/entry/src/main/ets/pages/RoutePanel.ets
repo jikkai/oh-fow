@@ -4,6 +4,7 @@ import type { IGuidance } from '../core/RouteGuidance';
 import type { MapScene } from '../services/MapScene';
 import type { RouteLayer } from '../services/RouteLayer';
 import { Localizer } from '../core/Localizer';
+import { percentText } from '../core/Numbers';
 import { routeTime } from '../core/RouteGuidance';
 import { showNotice } from './Feedback';
 import { SheetHeading } from './SheetHeading';
@@ -17,7 +18,16 @@ export struct RoutePanel {
   @Require close: () => void = () => {};
   @Require output: (merge: boolean, data: () => Promise<Uint8Array>) => void = () => {};
   @Require guide: (route: IRoute) => void = () => {};
-  @Prop guidance?: IGuidance = undefined;
+  @Require blocks: Map<number, Uint8Array> = new Map();
+  @Require showGain: boolean = false;
+  @Require compareRoutes: boolean = false;
+  @Prop @Watch('guidanceChanged') guidance?: IGuidance = undefined;
+  @State gainText: string = '';
+  @State comparing: boolean = false;
+  @State exploring: boolean = false;
+  private original?: IRoute;
+  private alternative?: IRoute;
+  private fitNext = false;
   @Prop busy: boolean = false;
   @Prop mapHeight: number = 640;
   @Prop panelHeight: number = 0;
@@ -41,8 +51,9 @@ export struct RoutePanel {
   private lastInsertion = 0;
 
   aboutToAppear(): void {
+    this.fitNext = this.draft!.points.length >= 2;
     this.layer = this.scene!.startRoute((point: IPoint) => {
-      if (this.busy || this.guidance || this.layer?.guiding || this.choosingLeg) return;
+      if (this.busy || this.comparing || this.guidance || this.layer?.guiding || this.choosingLeg) return;
       try {
         this.draft!.add(point, this.insertBefore || undefined);
         this.lastInsertion = this.insertBefore;
@@ -73,6 +84,11 @@ export struct RoutePanel {
     this.count = this.draft!.points.length;
     this.mode = this.draft!.mode;
     this.route = undefined;
+    this.gainText = '';
+    this.exploring = false;
+    this.comparing = false;
+    this.original = undefined;
+    this.alternative = undefined;
     this.steps = [];
     this.itinerary = false;
     this.choosingLeg = false;
@@ -95,8 +111,70 @@ export struct RoutePanel {
     await layer.draw(route, this.getUIContext().vp2px(1));
     if (current !== this.request) return;
     this.route = route;
+    this.original = route;
+    this.estimate(route, current);
+    if (this.fitNext) {
+      this.fitNext = false;
+      setTimeout(() => { if (this.request === current && !this.guidance) this.fit(); }, 60);
+    }
     this.steps = route.transit ?? [];
     this.working = false;
+  }
+
+  private guidanceChanged(): void {
+    if (!this.guidance && this.route) {
+      this.alternative = undefined;
+      this.estimate(this.route, ++this.request);
+    }
+  }
+
+  private estimate(route: IRoute, current: number): void {
+    if (!this.showGain) return;
+    this.gainText = this.l10n.t('正在计算新增探索');
+    this.layer!.gains(route, this.blocks).then(gain => {
+      if (current !== this.request) return;
+      this.gainText = this.l10n.t('未探索 {0} · {1} · 预计新增 {2}', this.l10n.units.distance(gain.meters),
+        percentText(gain.fraction * 100, this.l10n.locale, 1), this.l10n.units.change(gain.area));
+    }).catch(() => {
+      if (current === this.request) this.gainText = this.l10n.t('暂时无法估算探索收益');
+    });
+  }
+
+  private async compare(): Promise<void> {
+    if (!this.route || !this.original || this.comparing || this.guidance) return;
+    const current = ++this.request;
+    const layer = this.layer!;
+    this.comparing = true;
+    let drawing = false;
+    try {
+      const next = this.exploring ? this.original :
+        this.alternative ?? await layer.explore(this.draft!, this.original, this.blocks);
+      if (current !== this.request) return;
+      if (!next) {
+        this.notice(this.l10n.t('未找到绕行少且新增面积更大的路线。'));
+        this.estimate(this.route, current);
+        return;
+      }
+      if (!this.exploring) this.alternative = next;
+      drawing = true;
+      await layer.stops(this.draft!.points.slice());
+      if (current !== this.request) return;
+      await layer.draw(next, this.getUIContext().vp2px(1));
+      if (current !== this.request) return;
+      this.draft!.unsaved = true;
+      this.exploring = !this.exploring;
+      this.route = next;
+      this.gainText = '';
+      this.estimate(next, current);
+      this.fit();
+    } catch (error) {
+      if (current !== this.request) return;
+      if (drawing) this.update();
+      else this.estimate(this.route!, current);
+      this.notice(this.l10n.error((error as Error).message, '无法显示路线，请重试。'));
+    } finally {
+      if (current === this.request) this.comparing = false;
+    }
   }
 
   private summary(): string {
@@ -162,21 +240,23 @@ export struct RoutePanel {
     .enabled(!!this.route).accessibilityText(this.l10n.t(title)).onClick(() => this.save(merge))
   }
 
+  private fit(): void {
+    if (!this.route) return;
+    try {
+      this.scene!.track(false);
+      const margin = this.getUIContext().vp2px(28);
+      this.layer!.overview(this.route, this.draft!.points, {
+        left: margin + Math.max(this.left, this.panelLeft), right: margin + this.right,
+        top: margin + this.top, bottom: margin + this.panelHeight
+      });
+    } catch {
+      this.notice(this.l10n.t('无法显示路线全览，请手动缩放。'));
+    }
+  }
+
   @Builder
   private overview() {
-    this.tool($r('sys.symbol.arrow_up_left_and_arrow_down_right'), '全览路线', () => !!this.route, () => {
-      if (!this.route) return;
-      try {
-        this.scene!.track(false);
-        const margin = this.getUIContext().vp2px(28);
-        this.layer!.overview(this.route, this.draft!.points, {
-          left: margin + Math.max(this.left, this.panelLeft), right: margin + this.right,
-          top: margin + this.top, bottom: margin + this.panelHeight
-        });
-      } catch {
-        this.notice(this.l10n.t('无法显示路线全览，请手动缩放。'));
-      }
-    })
+    this.tool($r('sys.symbol.arrow_up_left_and_arrow_down_right'), '全览路线', () => !!this.route, () => this.fit())
   }
 
   private progressText(info: IGuidance): string {
@@ -333,7 +413,7 @@ export struct RoutePanel {
           }
         }
       }.height(36).padding({ left: 12, right: 12 }).constraintSize({ maxWidth: '48%' })
-      .backgroundColor($r('app.color.soft')).accessibilitySelected(this.insertBefore > 0)
+      .backgroundColor($r('app.color.soft')).accessibilitySelected(this.insertBefore > 0).enabled(!this.comparing)
       .accessibilityText(this.count === 2 ? this.l10n.t('插入途经点') :
         this.l10n.t('{0} 个途经点', this.count - 2) + ' · ' + this.l10n.t('选择插入位置'))
       .onClick(() => {
@@ -398,6 +478,23 @@ export struct RoutePanel {
       this.tool($r('sys.symbol.trash'), '清空路线', () => this.count > 0, () => this.clear())
       this.tool($r('sys.symbol.xmark'), '退出规划', () => true, () => this.close())
     }.width('100%').constraintSize({ minHeight: 40 })
+    if (this.route && !this.insertBefore && (this.showGain || (this.compareRoutes && this.mode !== '公交'))) {
+      Row({ space: 8 }) {
+        Text(this.comparing ? this.l10n.t('正在比较…') : this.gainText || this.l10n.t('绕行上限 25%')).fontColor($r('app.color.muted'))
+          .fontSize(13).layoutWeight(1).fontFeature('tnum 1')
+        if (this.compareRoutes && this.mode !== '公交') {
+          Button(this.l10n.t(this.comparing ? '取消' : this.exploring ? '恢复原路线' : '探索优先'))
+            .fontSize(13).height(36).padding({ left: 11, right: 11 }).backgroundColor($r('app.color.soft'))
+            .fontColor($r('app.color.blue')).onClick(() => {
+              if (this.comparing) {
+                this.update();
+                return;
+              }
+              this.compare().catch(() => this.notice(this.l10n.t('无法显示路线，请重试。')));
+            })
+        }
+      }.width('100%').constraintSize({ minHeight: 38 })
+    }
     if (this.count >= 2) {
       this.waypoints()
     }
@@ -432,7 +529,7 @@ export struct RoutePanel {
           }
         }.layoutWeight(2).height(44).borderRadius(13).backgroundColor('#0061D9')
         .enabled(!!this.route).accessibilityText(this.l10n.t('沿线导航')).onClick(() => { if (this.route) this.guide(this.route); })
-      }.width('100%').margin({ top: 6 })
+      }.width('100%').margin({ top: 6 }).enabled(!this.comparing)
     }
   }
 

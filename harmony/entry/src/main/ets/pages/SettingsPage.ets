@@ -226,6 +226,8 @@ export struct SettingsPage {
       this.separator()
       this.link($r('sys.symbol.waveform'), '触感反馈')
       this.separator()
+      this.link($r('sys.symbol.lightbulb'), '实验功能')
+      this.separator()
       Row({ space: 10 }) {
         this.label($r('sys.symbol.circle_lefthalf_inset_filled'), '外观')
       }.width('100%').padding({ top: 14, bottom: 8 })

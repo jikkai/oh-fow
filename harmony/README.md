@@ -8,7 +8,7 @@ Built with ArkTS, ArkUI, and C++ for HarmonyOS 26 phones and tablets. No account
 
 | Section | Options |
 | --- | --- |
-| General | Language, units, haptic feedback, appearance |
+| General | Language, units, haptic feedback, experiments, appearance |
 | Explore | Home screen widgets, bottom bar metric, level progress ring |
 | Location & recording | Recording mode, satellite only, Wi-Fi auto-pause, keep screen on during recording |
 | Recording alerts | Recording issues, inactivity reminder, background alerts |
@@ -122,6 +122,19 @@ To open the database selector, choose **Settings → Databases**, tap the databa
 - Each database independently stores explored cells, area, level, recording session, local snapshots, and backup progress. Recording, drawing, erasing, route imports, archive restores, and exports apply only to the current database. Basemaps, fog styles, and dock display preferences are shared.
 - Tap the more button beside another database and choose **Merge into Current Database**. Preview the gained area and resulting total; confirming merges only newly explored regions. The source database stays unchanged, and a pre-merge local snapshot is created first if the target database already has data.
 - The more menu also allows renaming or deleting a database. Neither the Primary database nor the active database can be deleted. Deleting another database requires confirmation and removes its local snapshots while leaving remote backups intact.
+
+## Experiments
+
+Open **Settings → General → Experiments**. The two route options start off and apply to all databases. Calculations use only the current database. Stop recording before searching for roads or checking tracks.
+
+- **Nearby unexplored roads**. Center the map on an area or tap the location arrow to return to your position. Tap **Find roads** to request walking routes to eight points about 800 m from the map center. Each route must be at most 1.8 km long and have an unexplored stretch of at least 40 m within 1 km of the center. The list shows the longest qualifying stretch per route, removes duplicates and ranks the results by length. This samples part of the road network. Tap a result to open its walking route.
+- **Route exploration estimate**. The planner shows unexplored distance, the percentage of the route that is unexplored and the estimated new area. Distance uses the unexplored fraction of the corrected path and the total distance from the routing service. Repeated stretches count toward distance each time, but each new cell counts only once toward area. Gaps between route segments stay empty. Estimates leave the database unchanged.
+- **Exploration routes**. Tap **Explore more** to compare alternatives. Walking and cycling try temporary waypoints on either side of the route. Driving uses alternatives from Huawei Maps. Bus routes do not support this option. The planner keeps all your stops and tries changing only the longest leg. It picks the route that adds the most new area, provided it improves on the original and increases neither distance nor time by more than 25%. If the original has no time estimate, only the distance limit applies. Tap **Original route** to switch back. Editing stops or changing travel mode resets the comparison. Navigation, export and import use the displayed route.
+- **Check unusual tracks**. Tap **Start check** for an on-device scan of explored cells. It flags isolated groups of up to six cells separated from other tracks by more than five cells, and single-cell-wide straight tracks extending at least 1 km from an endpoint. The list shows up to 30 locations. Stored cells cannot tell you when or how fast you traveled, so some results may be genuine trips. Tap a location to inspect the map. Choose **Draw** to fill in a gap, **Erase** to remove extra marks or **Back to list** to leave it unchanged.
+
+Closing a route or finishing an edit restores the previous results, scroll position and map view. An unchanged walking preview closes immediately. Discarding unsaved edits requires confirmation. To update the results after editing, run the search or check again. Leaving **Experiments** clears the list.
+
+Nearby searches send the map center and sample points to Huawei Maps. **Explore more** may send temporary waypoints. Cell comparisons and gain estimates run on your device. Canceling a search or check discards pending results.
 
 ## Route Planning
 

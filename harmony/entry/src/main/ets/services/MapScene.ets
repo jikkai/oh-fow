@@ -102,6 +102,7 @@ export class MapScene {
   private timeout = -1;
   private flash = -1;
   private savedCamera = '';
+  private resultOrigin?: mapCommon.CameraPosition;
   private pendingCamera = '';
   private cameraTimer = -1;
   private cameraFailures = 0;
@@ -162,7 +163,7 @@ export class MapScene {
   }
 
   private queueCamera(): void {
-    if (!this.controller || this.closed || this.comparison || this.session) return;
+    if (!this.controller || this.closed || this.comparison || this.session || this.resultOrigin) return;
     let value: string;
     try {
       value = JSON.stringify(cameraView(this.controller.getCameraPosition()));
@@ -920,6 +921,34 @@ export class MapScene {
       }, padding);
     }
     if (this.framing === request && this.controller === controller) controller.moveCamera(update);
+  }
+
+  // The home camera is also the origin for the next nearby search. A temporary
+  // result or an unfinished coordinate conversion must not move that origin.
+  beginResultPreview(): void {
+    try {
+      if (this.controller) this.resultOrigin = cameraView(this.controller.getCameraPosition());
+    } catch (error) {
+      logCameraFailure('preview', error as BusinessError);
+    }
+  }
+
+  endResultPreview(): void {
+    this.framing++;
+    const view = this.resultOrigin;
+    this.resultOrigin = undefined;
+    if (!view || !this.controller || this.closed) return;
+    try {
+      this.controller.moveCamera(map.newLatLng(view.target, view.zoom));
+    } catch (error) {
+      logCameraFailure('return', error as BusinessError);
+    }
+  }
+
+  mapCenter(): IPoint {
+    if (!this.controller || this.closed) throw new Error('地图尚未就绪。');
+    const point = this.controller.getCameraPosition().target;
+    return { latitude: point.latitude, longitude: point.longitude };
   }
 
   async focusGap(point: IPoint): Promise<void> {

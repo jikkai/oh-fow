@@ -74,9 +74,9 @@ test('inserting a waypoint splits only the chosen leg and undo restores its geom
   draft.add(end);
   draft.add(last);
   const initial = await draft.plan(provider);
-  draft.exported = true;
+  draft.unsaved = false;
   draft.add(via, 1);
-  assert.equal(draft.exported, false);
+  assert.equal(draft.unsaved, true);
   const split = await draft.plan(provider);
   assert.deepEqual(split, { segments: [[start, via, end, last]], meters: 1800, seconds: 900 });
   assert.deepEqual(requests, [[start, end], [end, last], [start, via], [via, end]]);
@@ -91,17 +91,31 @@ test('inserting a waypoint splits only the chosen leg and undo restores its geom
   assert.equal(requests.length, 4);
 });
 
+test('previewing a nearby road can be dismissed immediately, but changing its stops or mode needs confirmation', async () => {
+  const route = leg(start, end);
+  const draft = RouteDraft.walk(route);
+  assert.deepEqual(await draft.plan(async () => { throw new Error('Unexpected directions request'); }), route);
+  assert.equal(draft.unsaved, false);
+  draft.add(via, 1);
+  assert.equal(draft.unsaved, true);
+  draft.clear();
+  assert.equal(draft.unsaved, false);
+  const changed = RouteDraft.walk(route);
+  changed.select('骑行');
+  assert.equal(changed.unsaved, true);
+});
+
 test('an invalid insertion leaves the route, export status and undo history intact', () => {
   const draft = new RouteDraft();
   draft.add(start);
   draft.add(end);
-  draft.exported = true;
+  draft.unsaved = false;
   assert.throws(() => draft.add(start, 1), /太近/);
   assert.throws(() => draft.add({ ...end, latitude: end.latitude + 0.000001 }, 1), /太近/);
   assert.throws(() => draft.add(via, 2));
   assert.throws(() => draft.add(via, 0));
   assert.deepEqual(draft.points, [start, end]);
-  assert.equal(draft.exported, true);
+  assert.equal(draft.unsaved, false);
   draft.undo();
   assert.deepEqual(draft.points, [start]);
 });

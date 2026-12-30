@@ -99,11 +99,50 @@ interface IRouteEdit {
 export class RouteDraft {
   points: IPoint[] = [];
   mode: RouteMode = '步行';
-  exported = false;
+  unsaved = false;
   // Slot i connects points i and i + 1. Only a split leg loses its cached route.
   private legs: (IRoute | undefined)[] = [];
   private edits: IRouteEdit[] = [];
   private revision = 0;
+
+  // Open exactly the sampled walking route without a second network lookup.
+  static walk(route: IRoute): RouteDraft {
+    const draft = new RouteDraft();
+    const last = route.segments[route.segments.length - 1];
+    draft.add(route.segments[0][0]);
+    draft.add(last[last.length - 1]);
+    draft.legs[0] = route;
+    draft.unsaved = false;
+    return draft;
+  }
+
+  // Only replace one leg per candidate. Preserve the user's stops, undo
+  // history and original leg cache when comparing alternatives.
+  async alternatives(find: (mode: RouteMode, a: IPoint, b: IPoint) => Promise<IRoute[]>): Promise<IRoute[]> {
+    if (this.mode === '公交' || !this.legs.length || this.legs.some(leg => !leg)) return [];
+    const revision = this.revision;
+    const legs = this.legs.map(leg => leg!);
+    let index = 0;
+    for (let i = 1; i < legs.length; i++) {
+      if (legs[i].meters > legs[index].meters) index = i;
+    }
+    const options = await find(this.mode, this.points[index], this.points[index + 1]);
+    if (this.revision !== revision) return [];
+    return options.map((option: IRoute): IRoute => {
+      const lines: IPoint[][] = [];
+      let meters = 0;
+      let seconds = 0;
+      let timed = true;
+      for (let i = 0; i < legs.length; i++) {
+        const leg = i === index ? option : legs[i];
+        meters += leg.meters;
+        seconds += leg.seconds;
+        if (leg.seconds <= 0) timed = false;
+        for (const line of leg.segments) lines.push(line);
+      }
+      return { segments: routeSegments(lines), meters, seconds: timed ? seconds : 0 };
+    });
+  }
 
   add(point: IPoint, before?: number): void {
     if (!valid(point)) throw new Error('请选择地图范围内的地点。');
@@ -149,7 +188,7 @@ export class RouteDraft {
   }
 
   private changed(): void {
-    this.exported = false;
+    this.unsaved = this.points.length > 0;
     this.revision++;
   }
 
